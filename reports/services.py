@@ -12,14 +12,13 @@ Three jobs:
      literally named "<B>" would break the layout or, worse, run as
      reportlab markup.
 
-     The Excel path prefixes any text starting with = + - or @ with an
-     apostrophe, or Excel would treat it as a formula and run it.
-     Between them, these two guard against a supplier or product
+     The Excel path prefixes any text starting with = + - @ TAB CR LF
+     with an apostrophe, or Excel would treat it as a formula and run
+     it. Between them, these two guard against a supplier or product
      name being used as an injection vector.
 
-  3. Brand constants. The exports used to say "SME Business OS" with
-     the old blue. Now "ChumaFlow" and the teal brand colours, to
-     match the app shell.
+  3. Brand constants. "ChumaFlow" and the teal brand colours, to match
+     the app shell.
 """
 import io
 from datetime import datetime
@@ -57,8 +56,10 @@ BORDER_LIGHT = colors.HexColor("#e3e6f0")
 KPI_BG = colors.HexColor("#f4f6fc")
 
 
-# A cell starting with one of these is treated as a formula by Excel.
-_FORMULA_PREFIXES = ("=", "+", "-", "@")
+# A cell starting with one of these is treated as a formula by Excel
+# (TAB / CR / LF included — Excel treats a leading TAB in a cell as a
+# request to treat the rest as a formula string).
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 def _safe_cell(value):
@@ -66,6 +67,18 @@ def _safe_cell(value):
     if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
         return "'" + value
     return value
+
+
+def _safe_filename(stem):
+    """
+    Strip characters that break the Content-Disposition header.
+
+    Filenames here are generated server-side, so this is belt-and-
+    braces against a future caller that interpolates a date or a user
+    string into the filename.
+    """
+    safe = "".join(c for c in stem if c.isalnum() or c in "._-")
+    return safe or "report"
 
 
 # ---------------------------------------------------------------------------
@@ -116,9 +129,12 @@ def _pdf_header_footer(canvas_obj, doc, subtitle_text):
     canvas_obj.setFont("Helvetica-Bold", 11)
     canvas_obj.drawString(30, page_height - band_height + 18, COMPANY_NAME)
 
+    # Truncate subtitle so a long period label can't run past the
+    # right margin and get clipped at a weird character boundary.
+    subtitle = (subtitle_text or "")[:80]
     canvas_obj.setFont("Helvetica", 9)
     canvas_obj.drawRightString(
-        page_width - 30, page_height - band_height + 18, subtitle_text or "",
+        page_width - 30, page_height - band_height + 18, subtitle,
     )
 
     canvas_obj.setFillColor(TEXT_MUTED)
@@ -188,12 +204,15 @@ def generate_pdf_response(filename, title, subtitle, headers, rows, summary_dict
 
     if summary_dict:
         story.append(Paragraph("SUMMARY", section_style))
+        # Cap the KPI row at 4 cards; more than that and the cells get
+        # too narrow to read on A4.
+        items = list(summary_dict.items())[:4]
         card_cells = [
             [
                 Paragraph(escape(str(value)), kpi_value_style),
                 Paragraph(escape(str(label).upper()), kpi_label_style),
             ]
-            for label, value in summary_dict.items()
+            for label, value in items
         ]
         usable_width = A4[0] - 60
         col_width = usable_width / len(card_cells)
@@ -271,7 +290,9 @@ def generate_pdf_response(filename, title, subtitle, headers, rows, summary_dict
     buffer.close()
 
     response = HttpResponse(content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{filename}.pdf"'
+    response["Content-Disposition"] = (
+        f'attachment; filename="{_safe_filename(filename)}.pdf"'
+    )
     response.write(pdf)
     return response
 
@@ -365,6 +386,8 @@ def generate_excel_response(filename, title, headers, rows, summary_dict=None):
     response = HttpResponse(
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
-    response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
+    response["Content-Disposition"] = (
+        f'attachment; filename="{_safe_filename(filename)}.xlsx"'
+    )
     wb.save(response)
     return response

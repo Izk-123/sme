@@ -1,15 +1,19 @@
 """
 One definition of every money figure in the app.
 
-The two rules:
+The three rules:
   * P&L (accrual): revenue counts when a sale happens. Expenses count
     when incurred. COGS is the snapshotted SaleItem.unit_cost.
   * Cash (cash basis): counts only money that moved. Sale.amount_paid
-    (cash at sale) + CustomerPayment.amount (repayments) on the way in;
-    paid expenses + SupplierPayment.amount on the way out.
+    (cash at sale) + customer repayments on the way in; paid expenses +
+    SupplierPayment.amount on the way out.
+  * Everything is filtered by organization and by __date / __range so
+    timezone handling is consistent across all reports.
 
-Third rule: everything is filtered by organization and by __date /
-__range so timezone handling is consistent across all reports.
+Debt ageing does NOT do its own arithmetic. It asks
+customers.services.open_items(), the same engine the customer page uses,
+so the two screens can never disagree. That engine applies repayments to
+the opening balance first, then to sales oldest-first.
 """
 import calendar
 from datetime import date, timedelta
@@ -22,8 +26,9 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from customers.models import Customer, Payment as CustomerPayment
+from customers.services import open_items
 from expenses.models import Expense
-from sales.models import Sale, SaleItem
+from sales.models import Product, Sale, SaleItem
 from suppliers.models import Supplier, SupplierPayment
 
 ZERO = Decimal("0.00")
@@ -41,6 +46,9 @@ UNPAID_PER_SALE = ExpressionWrapper(
     F("total") - F("amount_paid"), output_field=MONEY,
 )
 
+# A sale with no due_date is treated as due this many days after it was made.
+DEFAULT_CREDIT_DAYS = 30
+
 
 # ---------------------------------------------------------------------------
 # Date helpers
@@ -51,7 +59,10 @@ def today():
 
 
 def month_bounds(year, month):
-    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+    return (
+        date(year, month, 1),
+        date(year, month, calendar.monthrange(year, month)[1]),
+    )
 
 
 def previous_month(year, month):
@@ -59,6 +70,7 @@ def previous_month(year, month):
 
 
 def pct_change(current, previous):
+    """Percent change from `previous` to `current`, or None if previous == 0."""
     if not previous:
         return None
     return round((current - previous) / previous * 100, 1)
@@ -73,6 +85,13 @@ def _sum(qs, field):
 # ---------------------------------------------------------------------------
 
 def period_figures(org, start, end):
+    """
+    Aggregate every money figure the reports need for a date range.
+
+    Returns a dict with Decimal values (never None). Coalesce in the
+    aggregates ensures an empty period returns zeros rather than a
+    None that breaks arithmetic downstream.
+    """
     sales = Sale.objects.filter(
         organization=org, created_at__date__range=(start, end),
     )
@@ -85,13 +104,10 @@ def period_figures(org, start, end):
     revenue = _sum(sales, "total")
 
     # "Credit sales" = the portion NOT collected at the time of sale.
-    # Summing total - amount_paid across every sale gives that figure
+    # Summing (total - amount_paid) across every sale gives that figure
     # exactly: a fully-paid sale contributes 0; a fully-credit sale
-    # contributes its total; a partial sale contributes its unpaid
-    # part.
-    credit_sales = (
-        sales.aggregate(t=Sum(UNPAID_PER_SALE))["t"] or ZERO
-    )
+    # contributes its total; a partial sale contributes its unpaid part.
+    credit_sales = sales.aggregate(t=Sum(UNPAID_PER_SALE))["t"] or ZERO
     cash_sales = revenue - credit_sales
 
     cogs = items.aggregate(
@@ -178,12 +194,36 @@ def expenses_by_category(org, start, end):
 
 
 # ---------------------------------------------------------------------------
-# Debts
+# Inventory valuation & debts
 # ---------------------------------------------------------------------------
+
+def stock_value_at_cost(org):
+    """
+    Total cost-basis value of on-hand inventory for an organization.
+
+    Excludes non-stock services and products without a known `cost_price`,
+    returning `Decimal("0.00")` when there is nothing to value.
+    """
+    line_value = ExpressionWrapper(
+        F("stock_quantity") * F("cost_price"),
+        output_field=MONEY,
+    )
+    total = (
+        Product.objects
+        .filter(
+            organization=org,
+            cost_price__isnull=False,
+        )
+        .exclude(product_type="service")
+        .aggregate(t=Sum(line_value))["t"]
+    )
+    return total or ZERO
+
 
 def receivables(org):
     qs = (
-        Customer.objects.filter(organization=org, outstanding_balance__gt=0)
+        Customer.objects
+        .filter(organization=org, outstanding_balance__gt=0)
         .order_by("-outstanding_balance")
     )
     return qs, _sum(qs, "outstanding_balance")
@@ -191,7 +231,8 @@ def receivables(org):
 
 def payables(org):
     qs = (
-        Supplier.objects.filter(organization=org, outstanding_balance__gt=0)
+        Supplier.objects
+        .filter(organization=org, outstanding_balance__gt=0)
         .order_by("-outstanding_balance")
     )
     return qs, _sum(qs, "outstanding_balance")
@@ -212,62 +253,64 @@ def _age_bucket(days_overdue):
     return "61_plus"
 
 
+def _due_date(sale):
+    """
+    When a sale's unpaid part falls due: its own due_date if set, else
+    DEFAULT_CREDIT_DAYS after the sale. The sale day is taken in the
+    business's local time zone, not UTC, so a late-evening sale doesn't
+    age from the wrong day.
+    """
+    if sale.due_date:
+        return sale.due_date
+    sold_on = timezone.localtime(sale.created_at).date()
+    return sold_on + timedelta(days=DEFAULT_CREDIT_DAYS)
+
+
 def debt_ageing(org):
     """
-    Per-customer ageing of what they owe.
+    Per-customer ageing of what they owe (SRS CRD-03).
 
-    Walks each customer's sales, computes what's still open on each one
-    (total - amount_paid - sum of allocations), and buckets by how long
-    it's been past its due date. Falls back to created_at + 30 days as
-    an implicit due date when Sale.due_date is empty.
+    Uses customers.services.open_items(), the same engine as the customer
+    detail page, so both screens show identical figures:
 
-    A customer's `prior_or_opening` bucket reconciles the ageing
-    against `customer.calculate_balance()` — it holds the opening
-    balance (which has no sale to attach to) plus any unallocated
-    payments the customer has made.
+        1. Repayments settle the OPENING balance first (the oldest debt).
+        2. What is left settles sales oldest-first.
+        3. Each sale's still-open amount lands in an age bucket by how far
+           past its due date it is.
+
+    The opening balance has no sale date, so it is reported in its own
+    column (`prior_or_opening`) rather than guessed into a bucket.
+
+    Row keys (unchanged, so the template keeps working):
+        customer, current, 1_30, 31_60, 61_plus, prior_or_opening, total_owed
+
+    Customers are picked by the cached balance (indexed, cheap). If that
+    cache ever drifts, run `manage.py recompute_balances --apply`.
+
+    Cost: one open_items() call per owing customer (a few queries each).
+    Fine at pilot scale; precompute in a nightly job if a business grows
+    to thousands of debtors.
     """
     today_ = today()
     rows = []
 
-    customers = (
-        Customer.objects.filter(organization=org)
-        .prefetch_related("sales", "payments")
+    owing = Customer.objects.filter(
+        organization=org, outstanding_balance__gt=0,
     )
 
-    for customer in customers:
-        total_owed = customer.calculate_balance()
-        if total_owed <= 0:
-            continue
+    for customer in owing:
+        items = open_items(customer)
 
-        buckets = {
-            "current": ZERO, "1_30": ZERO, "31_60": ZERO, "61_plus": ZERO,
-        }
-
-        for sale in customer.sales.filter(organization=org):
-            already_allocated = sum(
-                (a.amount for a in sale.payment_allocations.all()), ZERO,
-            )
-            open_amount = sale.total - sale.amount_paid - already_allocated
-            if open_amount <= 0:
-                continue
-
-            ref_due = sale.due_date or (sale.created_at.date() + timedelta(days=30))
-            days_overdue = (today_ - ref_due).days
-            bucket = _age_bucket(days_overdue)
-            buckets[bucket] += open_amount
-
-        aged_total = sum(buckets.values(), ZERO)
-        # Reconcile with the authoritative balance.
-        prior_or_opening = total_owed - aged_total
+        buckets = {"current": ZERO, "1_30": ZERO, "31_60": ZERO, "61_plus": ZERO}
+        for sale, open_amount in items.sales:
+            days_overdue = (today_ - _due_date(sale)).days
+            buckets[_age_bucket(days_overdue)] += open_amount
 
         rows.append({
             "customer": customer,
-            "current": buckets["current"],
-            "1_30": buckets["1_30"],
-            "31_60": buckets["31_60"],
-            "61_plus": buckets["61_plus"],
-            "prior_or_opening": prior_or_opening,
-            "total_owed": total_owed,
+            **buckets,
+            "prior_or_opening": items.opening_open,
+            "total_owed": sum(buckets.values(), ZERO) + items.opening_open,
         })
 
     rows.sort(key=lambda r: r["total_owed"], reverse=True)

@@ -1,13 +1,20 @@
 """
-payments/services.py
+Payment service: subscriptions call here, never the gateway directly
+(subscriptions -> payments.services -> gateway adapter -> PayChangu).
 
-subscriptions/views.py calls into here, never into
-payments.gateways.paychangu directly - see the design discussion's
-`subscriptions -> payment service -> gateway adapter -> PayChangu` rule.
+verify_and_apply() is the ONLY place that turns "the gateway says it
+succeeded" into "the subscription is extended". It locks the transaction row
+for the whole verify-and-apply, so the callback and the webhook can fire at the
+same moment and the payment is still applied exactly once (SDD §5.5).
 """
 import logging
+from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
+from django.db import transaction
 from django.urls import reverse
+
+from subscriptions.services import apply_gateway_payment, owner_of, quote
 
 from .gateways.paychangu import PayChanguGateway
 from .models import PaymentTransaction
@@ -16,88 +23,104 @@ logger = logging.getLogger(__name__)
 
 
 def get_gateway():
-    """One place to change which gateway is active - swap this for a
-    Flutterwave adapter later without touching any caller."""
+    """One place to change which gateway is active."""
     return PayChanguGateway()
 
 
-def start_subscription_checkout(request, subscription, plan):
+def _absolute(name):
+    # BASE_URL is mandatory in production (settings.py), so links never
+    # depend on the request's Host header.
+    return f"{settings.BASE_URL.rstrip('/')}{reverse(name)}"
+
+
+def start_subscription_checkout(subscription, plan, period="monthly"):
     """
-    Creates a pending PaymentTransaction and returns the URL to redirect
-    the customer to. Amount charged is the plan's monthly price - no
-    proration/annual billing wired up yet (see SUBSCRIPTIONS_README.md).
+    Create a pending transaction for the quoted price and return the hosted
+    checkout URL. The amount comes from the SERVER (never the browser) and is
+    whole kwacha, so what we store is exactly what PayChangu is asked to charge.
     """
-    transaction = PaymentTransaction.objects.create(
-        subscription=subscription,
-        plan=plan,
-        amount=plan.price_monthly,
-        currency="MWK",
+    q = quote(subscription, plan, period)
+
+    tx = PaymentTransaction.objects.create(
+        subscription=subscription, plan=plan, amount=q["amount"], currency="MWK",
+        billing_period=period, first_month_offer=q["first_month_offer"],
     )
 
-    membership = subscription.organization.memberships.filter(role__slug="owner", is_active=True).first()
-    owner = membership.user if membership else request.user
+    owner = owner_of(subscription.organization)
+    if owner is None:
+        raise ValueError("This business has no active owner to bill.")
     profile = getattr(owner, "profile", None)
 
-    gateway = get_gateway()
-    result = gateway.initiate_checkout(
-        amount=plan.price_monthly,
-        currency="MWK",
-        tx_ref=transaction.tx_ref,
-        email=owner.email,
+    result = get_gateway().initiate_checkout(
+        amount=q["amount"], currency="MWK", tx_ref=tx.tx_ref, email=owner.email,
         first_name=(profile.first_name if profile and profile.first_name else owner.username),
         last_name=(profile.last_name if profile else ""),
-        callback_url=request.build_absolute_uri(reverse("payment_callback")),
-        return_url=request.build_absolute_uri(reverse("payment_return")),
+        callback_url=_absolute("payment_callback"),
+        return_url=_absolute("payment_return"),
         title=f"{plan.name} plan - {subscription.organization.name}",
-        description=f"Monthly subscription: {plan.name}",
-        meta={"subscription_id": subscription.pk, "plan_id": plan.pk},
+        description=f"{period.title()} subscription: {plan.name}",
+        meta={"subscription_id": subscription.pk, "plan_id": plan.pk, "period": period},
     )
     return result["checkout_url"]
 
 
-def verify_and_apply(tx_ref):
-    """
-    The one place that turns "PayChangu says this succeeded" into
-    "the subscription is actually extended". Called from both the
-    callback view (customer just came back from checkout) and the
-    webhook view (PayChangu telling us asynchronously) - safe to call
-    from both, and safe to call twice, because of the `applied` guard.
-
-    Returns the PaymentTransaction, or None if tx_ref is unknown.
-    """
-    transaction = PaymentTransaction.objects.select_related("subscription", "plan").filter(tx_ref=tx_ref).first()
-    if transaction is None:
-        logger.warning("verify_and_apply: unknown tx_ref %s", tx_ref)
+def _amount(value):
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError):
         return None
 
-    if transaction.applied:
-        return transaction  # already handled - webhook retry, or callback+webhook both firing
 
-    gateway = get_gateway()
-    result = gateway.verify_transaction(tx_ref)
-    transaction.raw_verification = result["raw"]
+def verify_and_apply(tx_ref):
+    """
+    Returns the PaymentTransaction (status pending / success / failed), or None
+    if the reference is unknown. Raises if the gateway can't be reached: the
+    webhook then returns 5xx so PayChangu retries, and the callback tells the
+    customer we are still confirming.
 
-    # PayChangu's own docs list exactly these checks before trusting a
-    # transaction - reference matches, status success, currency matches,
-    # amount at least what was expected.
-    verified_ok = (
-        result["tx_ref"] == transaction.tx_ref
-        and result["status"] == "success"
-        and result["currency"] == transaction.currency
-        and result["amount"] is not None
-        and float(result["amount"]) >= float(transaction.amount)
-    )
+    The row lock is held during the gateway call (up to its 15 s timeout). That
+    is deliberate: a second request waits, then sees applied=True and stops.
+    """
+    with transaction.atomic():
+        tx = (
+            PaymentTransaction.objects.select_for_update(of=("self",))
+            .select_related("plan").filter(tx_ref=tx_ref).first()
+        )
+        if tx is None:
+            logger.warning("verify_and_apply: unknown tx_ref %s", tx_ref)
+            return None
+        if tx.applied:
+            return tx                              # webhook retry, or callback + webhook
 
-    if not verified_ok:
-        transaction.status = "failed"
-        transaction.save(update_fields=["status", "raw_verification", "updated_at"])
-        return transaction
+        result = get_gateway().verify_transaction(tx_ref)
+        tx.raw_verification = result["raw"]
 
-    transaction.status = "success"
-    transaction.applied = True
-    transaction.save(update_fields=["status", "applied", "raw_verification", "updated_at"])
+        # Still being paid (customer on the hosted page, or mobile money pending):
+        # not a failure. Leave it pending; the webhook will confirm.
+        if result["status"] == "pending":
+            tx.save(update_fields=["raw_verification", "updated_at"])
+            return tx
 
-    from subscriptions.services import apply_gateway_payment
-    apply_gateway_payment(transaction.subscription, transaction.plan, transaction.amount, provider_ref=tx_ref)
+        paid = _amount(result["amount"])
+        ok = (
+            result["status"] == "success"
+            and result["tx_ref"] == tx.tx_ref
+            and result["currency"] == tx.currency
+            and paid is not None and paid >= tx.amount
+        )
+        if not ok:
+            if result["status"] == "success":
+                # Gateway says paid but reference/currency/amount don't match.
+                logger.error("Payment %s verified as success but does not match: %s", tx_ref, result["raw"])
+            tx.status = "failed"
+            tx.save(update_fields=["status", "raw_verification", "updated_at"])
+            return tx
 
-    return transaction
+        tx.status = "success"
+        tx.applied = True
+        tx.save(update_fields=["status", "applied", "raw_verification", "updated_at"])
+        apply_gateway_payment(
+            tx.subscription, tx.plan, tx.amount, provider_ref=tx.tx_ref,
+            period=tx.billing_period, first_month_offer=tx.first_month_offer,
+        )
+        return tx

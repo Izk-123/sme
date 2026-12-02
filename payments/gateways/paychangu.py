@@ -94,15 +94,14 @@ class PayChanguGateway(PaymentGateway):
         }
 
     def verify_webhook_signature(self, payload_bytes, signature_header):
+        """HMAC-SHA256 of the RAW body. Fails closed. Compares as bytes so a
+        non-ASCII header can't raise TypeError."""
         if not self.webhook_secret:
             logger.error("PAYCHANGU_WEBHOOK_SECRET is not set - refusing to trust unverifiable webhook")
             return False
         if not signature_header:
             return False
-
         computed = hmac.new(
             self.webhook_secret.encode("utf-8"), payload_bytes, hashlib.sha256
         ).hexdigest()
-        # constant-time compare - a naive `==` leaks timing information
-        # that can be used to guess the correct signature byte-by-byte.
-        return hmac.compare_digest(computed, signature_header)
+        return hmac.compare_digest(computed.encode("utf-8"), signature_header.encode("utf-8"))

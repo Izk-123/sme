@@ -24,13 +24,17 @@ class MonthYearForm(forms.Form):
         ]
         # One year ahead lets the owner plan; anything older than 2020
         # isn't in this system.
-        self.fields["year"].choices = [(y, y) for y in range(2020, now.year + 2)]
+        self.fields["year"].choices = [
+            (y, y) for y in range(2020, now.year + 2)
+        ]
         self.fields["month"].initial = now.month
         self.fields["year"].initial = now.year
 
 
 class SalesReportForm(MonthYearForm):
-    LIMIT_CHOICES = [(5, "Top 5"), (10, "Top 10"), (20, "Top 20"), (50, "Top 50")]
+    LIMIT_CHOICES = [
+        (5, "Top 5"), (10, "Top 10"), (20, "Top 20"), (50, "Top 50"),
+    ]
     limit = forms.ChoiceField(
         choices=LIMIT_CHOICES, initial=10,
         widget=forms.Select(attrs={"class": "form-select"}),

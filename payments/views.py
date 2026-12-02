@@ -1,6 +1,15 @@
-import json
-import hmac
+"""
+Payment views.
+
+Security:
+  * The callback is a redirect, not proof: it re-verifies with the gateway.
+  * Both webhooks FAIL CLOSED: no secret configured, no signature, or a wrong
+    signature = rejected. Logs never contain customer messages or tokens.
+  * Starting a checkout is POST-only (CSRF protected).
+"""
 import hashlib
+import hmac
+import json
 import logging
 
 from django.conf import settings
@@ -8,102 +17,89 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
-from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 
 from core.permissions import OrganizationMixin, RoleRequiredMixin
+from subscriptions import conf
 from subscriptions.models import SubscriptionPlan
 from subscriptions.services import get_subscription
 
-from .models import PaymentTransaction
 from .services import get_gateway, start_subscription_checkout, verify_and_apply
 
 logger = logging.getLogger(__name__)
 
 
 class InitiateSubscriptionCheckoutView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, View):
-    """POST target from the Upgrade page's plan buttons for any paid
-    plan - the Free plan still switches instantly with no payment
-    (see subscriptions/views.py's UpgradePlanView, which handles that
-    case before ever reaching here)."""
+    """POST plan + period to start a paid checkout. (The Upgrade page posts here too.)"""
 
     allowed_roles = ["owner"]
 
-    def get(self, request):
-        return self._start(request, request.GET.get("plan"))
-
     def post(self, request):
-        return self._start(request, request.POST.get("plan"))
-
-    def _start(self, request, plan_id):
         organization = self.get_organization()
-        plan = get_object_or_404(SubscriptionPlan, pk=plan_id, is_active=True)
-        subscription = get_subscription(organization)
-
+        plan = get_object_or_404(SubscriptionPlan, pk=request.POST.get("plan"), is_active=True)
+        period = request.POST.get("period", "monthly")
+        if period not in conf.PERIOD_DAYS or plan.is_free:
+            return HttpResponseBadRequest("Invalid plan or period.")
         try:
-            checkout_url = start_subscription_checkout(request, subscription, plan)
+            url = start_subscription_checkout(get_subscription(organization), plan, period)
         except Exception:
-            logger.exception("Failed to start PayChangu checkout for org %s", organization.pk)
-            messages.error(request, "Couldn't start checkout right now - please try again shortly.")
+            logger.exception("Failed to start checkout for organization %s", organization.pk)
+            messages.error(request, "Couldn't start checkout right now. Please try again shortly.")
             return redirect("upgrade_plan")
-
-        return redirect(checkout_url)
+        return redirect(url)
 
 
 class PaymentCallbackView(View):
-    """
-    PayChangu's callback_url - where the customer's browser lands after
-    completing (or attempting) payment on PayChangu's hosted page.
-    Per PayChangu's own docs, this is a redirect, not proof of anything -
-    always re-verify server-side before treating the payment as real,
-    which is exactly what verify_and_apply() does.
-    """
+    """Where the browser lands after paying. A redirect proves nothing: we verify."""
 
     def get(self, request):
         tx_ref = request.GET.get("tx_ref")
         if not tx_ref:
             return HttpResponseBadRequest("Missing tx_ref")
 
-        transaction = verify_and_apply(tx_ref)
-        if transaction is None:
+        try:
+            tx = verify_and_apply(tx_ref)
+        except Exception:
+            logger.exception("Could not verify payment %s", tx_ref)
+            messages.warning(
+                request,
+                "We're still confirming your payment. Your plan will update shortly. "
+                "If it doesn't, please contact support.",
+            )
+            return redirect("subscription_detail")
+
+        if tx is None:
             messages.error(request, "We couldn't find that payment.")
-        elif transaction.status == "success":
-            messages.success(request, f"Payment received - you're now on the {transaction.plan.name} plan.")
+        elif tx.status == "success":
+            messages.success(request, f"Payment received. You're now on the {tx.plan.name} plan.")
+        elif tx.status == "pending":
+            messages.info(request, "Your payment is still being processed. Your plan will "
+                                   "update as soon as it is confirmed.")
         else:
             messages.error(request, "That payment didn't go through. You can try again.")
-
         return redirect("subscription_detail")
 
 
 class PaymentReturnView(View):
-    """PayChangu's return_url - reached when the customer cancels or
-    exhausts failed attempts on the hosted checkout page. No charge to
-    verify here; just send them back with a clear message."""
+    """Customer cancelled on the hosted page. Nothing to verify."""
 
     def get(self, request):
-        messages.info(request, "Checkout was cancelled - no payment was made.")
+        messages.info(request, "Checkout was cancelled. No payment was made.")
         return redirect("upgrade_plan")
 
 
 @method_decorator(csrf_exempt, name="dispatch")
 class PayChanguWebhookView(View):
     """
-    Public, CSRF-exempt (PayChangu can't send a Django CSRF token) -
-    safe because every request is verified against the HMAC "Signature"
-    header before anything happens. Always returns 200 once the
-    signature check passes, even if verify_and_apply() finds nothing to
-    do, per PayChangu's docs: any non-200 triggers 3 retries over 90
-    minutes, so a 4xx/5xx here should mean "genuinely couldn't process
-    this," not "still thinking about it."
+    CSRF-exempt because PayChangu can't send a token; safe because the HMAC of the
+    RAW body is verified first. 200 once the signature passes. If verification
+    itself raises (gateway down) we return 5xx ON PURPOSE so PayChangu retries.
     """
 
     def post(self, request):
-        signature = request.headers.get("Signature")
-        gateway = get_gateway()
-
-        if not gateway.verify_webhook_signature(request.body, signature):
+        if not get_gateway().verify_webhook_signature(request.body, request.headers.get("Signature")):
             logger.warning("Rejected PayChangu webhook with invalid signature")
             return HttpResponse(status=400)
 
@@ -113,69 +109,55 @@ class PayChanguWebhookView(View):
             payload = {}
 
         tx_ref = payload.get("tx_ref") or payload.get("reference")
-        logger.info("PayChangu webhook received: %s", payload)
-
         if tx_ref:
+            logger.info("PayChangu webhook for %s", tx_ref)   # never log the payload
             verify_and_apply(tx_ref)
         else:
-            logger.warning("PayChangu webhook had a valid signature but no tx_ref/reference: %s", payload)
-
+            logger.warning("PayChangu webhook had a valid signature but no tx_ref")
         return HttpResponse(status=200)
 
 
 @method_decorator(csrf_exempt, name="dispatch")
 class WhatsAppWebhookView(View):
     """
-    Public, CSRF-exempt (Meta can't send a Django CSRF token) - safe because
-    incoming POST requests are verified against the HMAC "X-Hub-Signature-256"
-    header using your WhatsApp App Secret.
-    
-    Handles:
-      - GET: Meta's webhook verification challenge.
-      - POST: Incoming messages, delivery statuses, etc.
+    Meta's webhook. Fails closed (SDD §6): with no app secret configured, or a
+    missing/wrong X-Hub-Signature-256, the request is rejected.
+    NOTE (SDD §7.2): this belongs in a future messaging app, not payments.
     """
 
     def get(self, request):
-        """Verification handshake required by Meta when setting up the webhook."""
-        mode = request.GET.get("hub.mode")
-        token = request.GET.get("hub.verify_token")
-        challenge = request.GET.get("hub.challenge")
+        """Meta's one-time verification handshake."""
+        expected = settings.WHATSAPP_VERIFY_TOKEN or ""
+        token = request.GET.get("hub.verify_token") or ""
+        challenge = request.GET.get("hub.challenge", "")
 
-        # Compare the token Meta sends with the one in your .env
-        if mode == "subscribe" and token == settings.WHATSAPP_VERIFY_TOKEN:
-            logger.info("WhatsApp webhook verified successfully.")
-            return HttpResponse(challenge, status=200)
+        if (request.GET.get("hub.mode") == "subscribe" and expected
+                and hmac.compare_digest(token.encode(), expected.encode())):
+            logger.info("WhatsApp webhook verified.")
+            return HttpResponse(challenge, status=200, content_type="text/plain")
 
-        logger.warning("WhatsApp webhook verification failed. Mode: %s, Token: %s", mode, token)
+        logger.warning("WhatsApp webhook verification failed.")   # never log the token
         return HttpResponse("Forbidden", status=403)
 
     def post(self, request):
-        """Handles incoming messages and status updates from WhatsApp."""
-        # 1. Verify the request is genuinely from Meta using App Secret
+        secret = settings.WHATSAPP_APP_SECRET
         signature = request.headers.get("X-Hub-Signature-256", "")
-        if settings.WHATSAPP_APP_SECRET and signature:
-            expected = hmac.new(
-                settings.WHATSAPP_APP_SECRET.encode("utf-8"),
-                request.body,
-                hashlib.sha256,
-            ).hexdigest()
-            # Constant-time comparison to prevent timing attacks
-            if not hmac.compare_digest(f"sha256={expected}", signature):
-                logger.warning("WhatsApp webhook rejected: invalid signature.")
-                return HttpResponse("Invalid signature", status=403)
+        if not secret:
+            logger.error("WHATSAPP_APP_SECRET is not set; rejecting webhook.")
+            return HttpResponse("Not configured", status=403)
 
-        # 2. Parse the JSON payload
+        expected = "sha256=" + hmac.new(secret.encode(), request.body, hashlib.sha256).hexdigest()
+        if not signature or not hmac.compare_digest(expected.encode(), signature.encode()):
+            logger.warning("WhatsApp webhook rejected: bad or missing signature.")
+            return HttpResponse("Invalid signature", status=403)
+
         try:
             payload = json.loads(request.body or b"{}")
         except ValueError:
-            logger.warning("WhatsApp webhook received invalid JSON.")
             return HttpResponseBadRequest("Invalid JSON")
 
-        # 3. Log the payload for debugging (you'll see this in your server logs)
-        logger.info("Received WhatsApp webhook payload: %s", json.dumps(payload, indent=2))
+        # Customer messages are personal data: log only that something arrived.
+        logger.info("WhatsApp webhook accepted (%d entries)", len(payload.get("entry", [])))
 
-        # TODO: Save incoming messages to your database, trigger
-        # notifications, update delivery statuses, etc.
-
-        # 4. Always return 200 OK so Meta knows you received it
+        # TODO: delivery statuses and replies (ENG-04, NOT-02).
         return JsonResponse({"status": "ok"})

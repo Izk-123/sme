@@ -1,3 +1,12 @@
+"""
+URLs for the Reports app.
+
+No app_name namespace: templates reference `{% url "profit_loss" %}`
+and `{% url "export_business_pdf" %}` directly, and the middleware
+GATED_URL_NAMES set (core/middleware.py) matches these names, so
+changing to a namespace would break both the templates and the
+email-verification gate.
+"""
 from django.urls import path
 
 from . import views

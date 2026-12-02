@@ -3,6 +3,15 @@ Views for the Reports app.
 
 Every money number comes from finance.period_figures(). If two reports
 disagree, only finance.py is wrong.
+
+Context-key guarantee
+---------------------
+Every view that passes a form to the template populates the context
+keys the template needs REGARDLESS of whether the form is valid. An
+invalid form used to leave `total_sales_revenue`, `months_data`, etc.
+undefined and the template would raise "VariableDoesNotExist" or
+produce a broken page. The current version seeds zero/empty defaults
+before deciding whether to compute real values.
 """
 import calendar
 from datetime import timedelta
@@ -15,6 +24,7 @@ from django.shortcuts import render
 from django.views import View
 from django.views.generic import TemplateView
 
+from core.audit import AuditedExportMixin
 from core.permissions import OrganizationMixin, RoleRequiredMixin
 from expenses.models import Expense
 from sales.models import Sale, SaleItem
@@ -32,6 +42,7 @@ class ReportMixin(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin):
 
 
 def _month_year(request):
+    """Parse ?month=&year=, falling back to the current month/year."""
     now = today()
     form = MonthYearForm(request.GET or {"month": now.month, "year": now.year})
     if form.is_valid():
@@ -46,9 +57,17 @@ def _int_or(value, default):
         return default
 
 
+# =============================================================================
+# Index
+# =============================================================================
+
 class ReportIndexView(ReportMixin, TemplateView):
     template_name = "reports/index.html"
 
+
+# =============================================================================
+# Business performance (month-to-date vs same window last month)
+# =============================================================================
 
 class BusinessPerformanceView(ReportMixin, View):
     template_name = "reports/business_performance.html"
@@ -84,6 +103,10 @@ class BusinessPerformanceView(ReportMixin, View):
         })
 
 
+# =============================================================================
+# Profit & Loss
+# =============================================================================
+
 class ProfitLossView(ReportMixin, TemplateView):
     template_name = "reports/profit_loss.html"
 
@@ -102,6 +125,10 @@ class ProfitLossView(ReportMixin, TemplateView):
         return context
 
 
+# =============================================================================
+# Cash report
+# =============================================================================
+
 class CashReportView(ReportMixin, TemplateView):
     template_name = "reports/cash_report.html"
 
@@ -117,14 +144,24 @@ class CashReportView(ReportMixin, TemplateView):
         return context
 
 
+# =============================================================================
+# Suppliers payables
+# =============================================================================
+
 class SupplierPayablesView(ReportMixin, TemplateView):
     template_name = "reports/supplier_payables.html"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["suppliers"], context["total_you_owe"] = payables(self.get_organization())
+        context["suppliers"], context["total_you_owe"] = payables(
+            self.get_organization(),
+        )
         return context
 
+
+# =============================================================================
+# Inventory stock valuation
+# =============================================================================
 
 class InventoryStockView(ReportMixin, TemplateView):
     allowed_roles = ["owner", "stock_clerk", "accountant"]
@@ -148,6 +185,10 @@ class InventoryStockView(ReportMixin, TemplateView):
         )
         return context
 
+
+# =============================================================================
+# Customer debts
+# =============================================================================
 
 class CustomerDebtView(ReportMixin, TemplateView):
     template_name = "reports/customer_debt.html"
@@ -190,6 +231,10 @@ class DebtAgeingView(ReportMixin, TemplateView):
         return context
 
 
+# =============================================================================
+# Sales report
+# =============================================================================
+
 class SalesReportView(ReportMixin, TemplateView):
     template_name = "reports/sales_report.html"
 
@@ -198,6 +243,18 @@ class SalesReportView(ReportMixin, TemplateView):
         organization = self.get_organization()
         form = SalesReportForm(self.request.GET or None)
         context["form"] = form
+
+        # Default keys so the template can render even with an invalid
+        # form. Overwritten below when the form is valid.
+        context.update({
+            "top_products": [],
+            "revenue_by_customer": [],
+            "total_sales_revenue": 0,
+            "total_transactions": 0,
+            "month": None,
+            "year": None,
+            "limit": None,
+        })
 
         if form.is_valid():
             month = int(form.cleaned_data["month"])
@@ -250,6 +307,10 @@ class SalesReportView(ReportMixin, TemplateView):
         return context
 
 
+# =============================================================================
+# Expense trends
+# =============================================================================
+
 class ExpenseTrendView(ReportMixin, TemplateView):
     template_name = "reports/expense_trends.html"
 
@@ -258,6 +319,22 @@ class ExpenseTrendView(ReportMixin, TemplateView):
         org = self.get_organization()
         form = YearForm(self.request.GET or None)
         context["form"] = form
+
+        # Defaults so an invalid form still renders.
+        context.update({
+            "year": None,
+            "months_data": [0] * 12,
+            "months": [
+                {"index": i, "name": calendar.month_abbr[i], "amount": 0}
+                for i in range(1, 13)
+            ],
+            "yearly_total": 0,
+            "average": 0,
+            "max_month": None, "max_value": None,
+            "min_month": None, "min_value": None,
+            "max_month_name": "",
+            "min_month_name": "",
+        })
 
         if form.is_valid():
             year = int(form.cleaned_data["year"])
@@ -275,7 +352,9 @@ class ExpenseTrendView(ReportMixin, TemplateView):
             elapsed = 12 if year != now.year else now.month
             average = yearly_total / elapsed if yearly_total else 0
 
-            with_data = [(m, v) for m, v in enumerate(months_data, start=1) if v > 0]
+            with_data = [
+                (m, v) for m, v in enumerate(months_data, start=1) if v > 0
+            ]
             if with_data:
                 max_idx, max_val = max(with_data, key=lambda x: x[1])
                 min_idx, min_val = min(with_data, key=lambda x: x[1])
@@ -299,7 +378,13 @@ class ExpenseTrendView(ReportMixin, TemplateView):
         return context
 
 
-class ExportBusinessOverviewPDFView(ReportMixin, View):
+# =============================================================================
+# Exports (all gated by EmailVerificationMiddleware per SRS ACC-02)
+# =============================================================================
+
+class ExportBusinessOverviewPDFView(ReportMixin, AuditedExportMixin, View):
+    audit_export_label = "Business overview (PDF)"
+
     def get(self, request):
         org = self.get_organization()
         now = today()
@@ -344,7 +429,9 @@ def _pl_parse_or_400(request):
     return month, year
 
 
-class ExportProfitLossPDFView(ReportMixin, View):
+class ExportProfitLossPDFView(ReportMixin, AuditedExportMixin, View):
+    audit_export_label = "Profit & Loss (PDF)"
+
     def get(self, request):
         parsed = _pl_parse_or_400(request)
         if parsed is None:
@@ -361,7 +448,9 @@ class ExportProfitLossPDFView(ReportMixin, View):
         )
 
 
-class ExportProfitLossExcelView(ReportMixin, View):
+class ExportProfitLossExcelView(ReportMixin, AuditedExportMixin, View):
+    audit_export_label = "Profit & Loss (Excel)"
+
     def get(self, request):
         parsed = _pl_parse_or_400(request)
         if parsed is None:
