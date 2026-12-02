@@ -1,43 +1,60 @@
 """
-Authentication, profile, and team-membership forms for the accounts app.
-
-Two rules run through this module:
-
-  * Every user-facing failure must say which field caused it and what to
-    do next. Django's stock messages ("enter a correct username and
-    password", "the two password fields didn't match") are technically
-    accurate and practically useless — they make the user guess.
-  * Uniqueness checks are case-insensitive AND normalized. "Alice" and
-    "alice" must not both be registerable; "A@x.com" and "a@x.com" are
-    the same account; and Gmail dot/plus variants resolve to one.
+Forms for the accounts app. Every failure says which field and what to do next, EXCEPT
+sign-in, which deliberately gives one generic message (ACCT-12).
 """
+from math import ceil
 
 from django import forms
-from django.contrib.auth import authenticate
-from django.contrib.auth.forms import (
-    AuthenticationForm,
-    PasswordChangeForm,
-    UserCreationForm,
-)
+from django.contrib.auth import authenticate, password_validation
+from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm, SetPasswordForm, UserCreationForm
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
+from core.audit import client_ip, record
 from core.forms import BootstrapFormMixin
+from core.models import AuditAction
 from organizations.models import Organization
 
+from . import throttle
 from .email_normalization import normalize_email
 from .models import (
-    IdentityDocument,
-    Invitation,
-    Membership,
-    NotificationPreference,
-    PhoneNumber,
-    Role,
-    User,
-    UserPreference,
-    UserProfile,
+    EmployeeProfile, IdentityDocument, Membership, NotificationPreference, PhoneNumber,
+    Role, User, UserPreference, UserProfile,
 )
-from .verification import normalize_malawi_phone
+from .phones import phone_variants, to_e164
+from .validators import validate_username
+
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _check_image(image, label):
+    if not image:
+        return image
+    if getattr(image, "size", 0) > MAX_IMAGE_BYTES:
+        raise forms.ValidationError(f"That image is too large. Keep it under {MAX_IMAGE_BYTES // (1024 * 1024)} MB.")
+    content_type = getattr(image, "content_type", "") or ""
+    if content_type and not content_type.startswith("image/"):
+        raise forms.ValidationError(f"Only image files (JPG, PNG, GIF, WebP) can be used as a {label}.")
+    return image
+
+
+def _phone_for_form(raw, *, exclude_user=None):
+    """
+    Validate a typed number: Malawi mobile, and not CONFIRMED on another account.
+    An unconfirmed claim never blocks (ACCT-07): proof wins. Returns E.164.
+    """
+    e164 = to_e164(raw)
+    if e164 is None:
+        raise forms.ValidationError("That doesn't look like a Malawi mobile number. Try 088 123 4567.")
+    taken = PhoneNumber.objects.filter(number__in=phone_variants(raw), is_verified=True)
+    if exclude_user is not None:
+        taken = taken.exclude(user=exclude_user)
+    if taken.exists():
+        raise forms.ValidationError(
+            "This number is already confirmed on another account. Sign in there, or contact support."
+        )
+    return e164
 
 
 # =============================================================================
@@ -46,62 +63,49 @@ from .verification import normalize_malawi_phone
 
 class LoginForm(BootstrapFormMixin, AuthenticationForm):
     """
-    Django's AuthenticationForm with two behavioural changes:
-
-      1. Specific failure messages. Stock Django collapses "no such
-         username", "wrong password", and "account disabled" into one
-         generic line, forcing the user to guess which one they hit.
-         clean() below separates them.
-
-      2. Case-insensitive username lookup. Django's default is exact —
-         typing "Owner" instead of "owner" reports "invalid credentials"
-         even though the account plainly exists.
-
-    Trade-off worth naming: distinguishing "no such username" from
-    "wrong password" leaks whether an account exists (user enumeration).
-    For ChumaFlow that's acceptable — usernames are chosen by owners for
-    a handful of staff, not guessable handles on a public service — and
-    the usability win is large. If public signup ever makes usernames
-    guessable, collapse the first branch back into the generic message.
+    One box for phone, email or username (ACCT-10). Wrong password, missing account and
+    switched-off account all give the SAME message (ACCT-12). Attempts are limited per
+    identifier and per address (ACCT-13); the backend does the counting.
     """
 
     error_messages = {
         **AuthenticationForm.error_messages,
-        "inactive": (
-            "This account has been deactivated. "
-            "Ask your business owner to reactivate it."
-        ),
+        "invalid_login": "That phone, email, username or password isn't right. Check it and try again.",
+        "throttled": "Too many attempts. Try again in %(minutes)d minute(s).",
     }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].label = "Phone, email or username"
+        self.fields["username"].widget.attrs.update({"autocomplete": "username", "autocapitalize": "none"})
+
     def clean(self):
-        username = self.cleaned_data.get("username")
+        identifier = self.cleaned_data.get("username")
         password = self.cleaned_data.get("password")
-
-        if username and password:
-            if not User.objects.filter(username__iexact=username).exists():
-                raise forms.ValidationError(
-                    "No account found with that username. "
-                    "Check the spelling, or create a new account.",
-                    code="invalid_login",
+        if identifier and password:
+            ip = client_ip(self.request) if self.request else None
+            wait = throttle.login_blocked_for(identifier, ip)
+            if wait:
+                raise ValidationError(
+                    self.error_messages["throttled"], code="throttled", params={"minutes": max(1, ceil(wait / 60))},
                 )
-
-            self.user_cache = authenticate(
-                self.request, username=username, password=password
-            )
+            self.user_cache = authenticate(self.request, username=identifier, password=password)
             if self.user_cache is None:
-                raise forms.ValidationError(
-                    "That password is incorrect. Try again, or ask your "
-                    "owner to reset it.",
-                    code="invalid_login",
-                )
-
+                raise ValidationError(self.error_messages["invalid_login"], code="invalid_login")
             self.confirm_login_allowed(self.user_cache)
-
         return self.cleaned_data
 
 
 class StyledPasswordChangeForm(BootstrapFormMixin, PasswordChangeForm):
-    """Same as Django's PasswordChangeForm, just Bootstrap-styled."""
+    """Django's PasswordChangeForm, Bootstrap-styled."""
+
+
+class StyledSetPasswordForm(BootstrapFormMixin, SetPasswordForm):
+    """Choose a new password without the old one (reset links)."""
+
+
+class PasswordResetRequestForm(BootstrapFormMixin, forms.Form):
+    identifier = forms.CharField(max_length=254, label="Phone, email or username")
 
 
 # =============================================================================
@@ -109,31 +113,16 @@ class StyledPasswordChangeForm(BootstrapFormMixin, PasswordChangeForm):
 # =============================================================================
 
 class ProfilePhotoWidget(forms.ClearableFileInput):
-    """
-    Modern drag-and-drop image upload widget.
-
-    Replaces the browser's stock file input with a circular dropzone
-    that previews the current photo, accepts dropped files, keeps the
-    native <input type="file"> in the DOM (visually hidden but
-    clickable via its label), and offers a remove affordance.
-
-    All interactivity lives in static/js/app.js under the "cf-photo-drop"
-    namespace — the widget only emits markup.
-    """
+    """Drag-and-drop photo dropzone. Markup only: behaviour is in static/js/app.js (cf-photo-drop)."""
 
     template_name = "accounts/widgets/profile_photo_drop.html"
-
     initial_text = ""
     input_text = ""
     clear_checkbox_label = "Remove photo"
 
     def __init__(self, attrs=None):
-        defaults = {
-            "accept": "image/*",
-            "class": "cf-photo-drop__input",
-        }
-        if attrs:
-            defaults.update(attrs)
+        defaults = {"accept": "image/*", "class": "cf-photo-drop__input"}
+        defaults.update(attrs or {})
         super().__init__(defaults)
 
 
@@ -143,73 +132,35 @@ class ProfilePhotoWidget(forms.ClearableFileInput):
 
 class SignupForm(BootstrapFormMixin, UserCreationForm):
     """
-    Registers a new business owner AND creates their Organization,
-    UserProfile, and owning Membership in one step.
-
-    The user picks a verification channel — email or WhatsApp — and the
-    chosen channel decides which contact field is required. The choice
-    is stored on UserProfile.preferred_verification_channel so a later
-    Resend doesn't have to guess.
-
-    `email` is declared explicitly (required=False) so clean() can
-    enforce "required iff the email radio is picked" with one clear
-    error. Leaving it in Meta.fields as well would raise FieldError.
+    Creates the user, profile, business and owner membership in one step (ACCT-01, 02).
+    The chosen channel decides which contact is required. A signup is refused only when
+    the phone or email is already PROVEN elsewhere, so nobody can lock out a real owner
+    by typing their number first (ACCT-07).
     """
 
     first_name = forms.CharField(max_length=150, label="First name")
-    middle_name = forms.CharField(
-        max_length=150,
-        required=False,
-        label="Middle name",
-    )
+    middle_name = forms.CharField(max_length=150, required=False, label="Middle name")
     last_name = forms.CharField(max_length=150, label="Last name")
     full_name = forms.CharField(
-        max_length=150,
-        required=False,
-        label="Full name",
-        help_text=(
-            "How you'd like to appear across ChumaFlow — for example "
-            "'Dr. John Smith' or 'Johnny'. Leave blank to use your "
-            "first and last name."
-        ),
+        max_length=150, required=False, label="Full name",
+        help_text="How you'd like to appear, for example 'Dr. John Smith'. Leave blank to use your first and last name.",
     )
-
     business_name = forms.CharField(max_length=200, label="Business name")
-
+    business_type = forms.ChoiceField(choices=Organization.BUSINESS_TYPES, initial="retail", label="Type of business")
     verification_channel = forms.ChoiceField(
-        choices=[("email", "Email"), ("whatsapp", "WhatsApp")],
-        initial="email",
-        widget=forms.RadioSelect,
-        label="How should we send your confirmation link?",
+        choices=[("email", "Email"), ("whatsapp", "WhatsApp")], initial="email",
+        widget=forms.RadioSelect, label="How should we send your confirmation link?",
     )
-
     email = forms.EmailField(required=False)
+    phone_number = forms.CharField(max_length=20, required=False, label="WhatsApp number", help_text="e.g. 088 123 4567")
+    terms = forms.BooleanField(required=True, label="I agree to the terms and conditions",
+                               error_messages={"required": "You must agree before submitting."})
 
-    phone_number = forms.CharField(
-        max_length=20,
-        required=False,
-        label="WhatsApp number",
-        help_text="e.g. 088 123 4567",
-    )
-
-    terms = forms.BooleanField(
-        required=True,
-        label="I agree to the terms and conditions",
-        error_messages={"required": "You must agree before submitting."},
-    )
-
-    error_messages = {
-        **UserCreationForm.error_messages,
-        "password_mismatch": "Those passwords don't match — check both fields.",
-    }
+    error_messages = {**UserCreationForm.error_messages, "password_mismatch": "Those passwords don't match. Check both fields."}
 
     class Meta:
         model = User
         fields = ("username",)
-
-    # ------------------------------------------------------------------
-    # Field-level cleaners
-    # ------------------------------------------------------------------
 
     def clean_first_name(self):
         value = self.cleaned_data.get("first_name", "").strip()
@@ -227,171 +178,72 @@ class SignupForm(BootstrapFormMixin, UserCreationForm):
         return self.cleaned_data.get("full_name", "").strip()
 
     def clean_username(self):
-        username = self.cleaned_data.get("username", "").strip()
-        if not username:
-            raise forms.ValidationError("Choose a username.")
+        username = validate_username(self.cleaned_data.get("username", ""))
         if User.objects.filter(username__iexact=username).exists():
-            raise forms.ValidationError(
-                f"'{username}' is already taken — try a different one."
-            )
+            raise forms.ValidationError(f"'{username}' is already taken. Try a different one.")
         return username
 
     def clean_email(self):
-        """
-        Reject an email that is already PROVEN by another account.
-
-        An email that is merely CLAIMED (signed up with, never verified)
-        does NOT block a new signup — otherwise an attacker who guesses
-        a victim's address could permanently lock the real owner out of
-        registering by typing it into the form without verifying.
-
-        When both a claim and a real signup exist, whichever side
-        actually proves the email wins — and only the proven side is
-        eligible for Google linking. See
-        accounts.adapters.ChumaFlowSocialAdapter for the linking rule.
-        """
         email = self.cleaned_data.get("email", "").strip()
-        if not email:
-            return email
-
-        normalized = normalize_email(email)
-
-        # Match on both normalized AND raw (case-insensitive). The
-        # normalized form is authoritative, but rows created before the
-        # 0011 migration may not have it populated yet — the fallback
-        # covers that transition window.
-        already_proven = User.objects.filter(
+        if email and User.objects.filter(
             profile__email_address_verified=True,
-        ).filter(
-            Q(email_normalized=normalized) | Q(email__iexact=email)
-        ).exists()
-
-        if already_proven:
+        ).filter(Q(email_normalized=normalize_email(email)) | Q(email__iexact=email)).exists():
             raise forms.ValidationError(
-                "This email address is already in use on a verified "
-                "account. Sign in instead, or contact support on WhatsApp "
-                "if this is your address and you can't access the other "
-                "account."
+                "This email address is already confirmed on another account. Sign in instead, or "
+                "contact support on WhatsApp if it is yours and you can't reach that account."
             )
-
         return email
 
     def clean_phone_number(self):
         raw = self.cleaned_data.get("phone_number", "").strip()
-        if not raw:
-            return ""
-
-        normalized = normalize_malawi_phone(raw)
-        if normalized is None:
-            raise forms.ValidationError(
-                "That doesn't look like a Malawi mobile number — "
-                "try a format like 088 123 4567."
-            )
-
-        variants = [raw, normalized, f"+{normalized}", f"0{normalized[3:]}"]
-        if PhoneNumber.objects.filter(number__in=variants).exists():
-            raise forms.ValidationError(
-                "This phone number is already linked to an account. "
-                "Use a different number, or sign in with the existing one."
-            )
-
-        return normalized
-
-    # ------------------------------------------------------------------
-    # Cross-field validation
-    # ------------------------------------------------------------------
+        return _phone_for_form(raw) if raw else ""
 
     def clean(self):
         cleaned = super().clean()
         channel = cleaned.get("verification_channel")
-        email = cleaned.get("email")
-        phone = cleaned.get("phone_number")
-
-        if channel == "email" and not email:
-            self.add_error(
-                "email",
-                "Enter your email address, or choose WhatsApp instead.",
-            )
-        elif channel == "whatsapp" and not phone:
-            self.add_error(
-                "phone_number",
-                "Enter your WhatsApp number, or choose email instead.",
-            )
-
+        if channel == "email" and not cleaned.get("email"):
+            self.add_error("email", "Enter your email address, or choose WhatsApp instead.")
+        elif channel == "whatsapp" and not cleaned.get("phone_number"):
+            self.add_error("phone_number", "Enter your WhatsApp number, or choose email instead.")
         return cleaned
-
-    # ------------------------------------------------------------------
-    # Persistence
-    # ------------------------------------------------------------------
 
     @transaction.atomic
     def save(self, commit=True):
         user = super().save(commit=False)
-        user.email = self.cleaned_data.get("email", "")
-        # Keep the canonical form in sync so future Google sign-ins
-        # match this account even when the spelling differs (Gmail
-        # dots, +tags, case).
-        user.email_normalized = normalize_email(user.email)
+        user.email = self.cleaned_data.get("email", "")      # User.save() fills email_normalized
         if not commit:
             return user
-
         user.save()
 
         UserProfile.objects.create(
             user=user,
-            first_name=self.cleaned_data["first_name"],
-            middle_name=self.cleaned_data["middle_name"],
-            last_name=self.cleaned_data["last_name"],
-            preferred_name=self.cleaned_data["full_name"],
+            first_name=self.cleaned_data["first_name"], middle_name=self.cleaned_data["middle_name"],
+            last_name=self.cleaned_data["last_name"], preferred_name=self.cleaned_data["full_name"],
             preferred_verification_channel=self.cleaned_data["verification_channel"],
         )
-
         if self.cleaned_data.get("phone_number"):
-            PhoneNumber.objects.create(
-                user=user,
-                number=self.cleaned_data["phone_number"],
-                is_primary=True,
-            )
+            PhoneNumber.objects.create(user=user, number=self.cleaned_data["phone_number"], is_primary=True)
 
         organization = Organization.objects.create(
-            name=self.cleaned_data["business_name"],
-            business_type="retail",
+            name=self.cleaned_data["business_name"], business_type=self.cleaned_data["business_type"],
         )
-        Membership.objects.create(
-            user=user,
-            organization=organization,
-            role=Role.get_system("owner"),
-            is_active=True,
-        )
+        Membership.objects.create(user=user, organization=organization, role=Role.get_system("owner"), is_active=True)
         return user
 
 
 class CompleteSignupForm(BootstrapFormMixin, forms.Form):
-    """
-    Second half of the signup flow for users who arrived via Google.
+    """Second half of a Google signup: the one thing Google can't tell us, the business name."""
 
-    Google handed us their name and a verified email; this form collects
-    the one thing Google can't know — their business name — and creates
-    the Organization + Membership.
-
-    The first/last name fields are only *required* when the profile is
-    missing them. Otherwise they're hidden in the template so the user
-    sees a one-field form.
-    """
-
-    business_name = forms.CharField(
-        max_length=200,
-        label="Business name",
-    )
+    business_name = forms.CharField(max_length=200, label="Business name")
+    business_type = forms.ChoiceField(choices=Organization.BUSINESS_TYPES, initial="retail", label="Type of business")
     first_name = forms.CharField(max_length=150, required=False, label="First name")
     last_name = forms.CharField(max_length=150, required=False, label="Last name")
 
     def __init__(self, *args, user=None, **kwargs):
         self.user = user
         super().__init__(*args, **kwargs)
-
-        if user and hasattr(user, "profile"):
-            profile = user.profile
+        profile = getattr(user, "profile", None)
+        if profile is not None:
             if not profile.first_name:
                 self.fields["first_name"].required = True
                 self.fields["first_name"].initial = user.first_name or ""
@@ -407,27 +259,18 @@ class CompleteSignupForm(BootstrapFormMixin, forms.Form):
 
     @transaction.atomic
     def save(self):
-        profile = self.user.profile
-        changed = []
-        if self.cleaned_data.get("first_name") and not profile.first_name:
-            profile.first_name = self.cleaned_data["first_name"]
-            changed.append("first_name")
-        if self.cleaned_data.get("last_name") and not profile.last_name:
-            profile.last_name = self.cleaned_data["last_name"]
-            changed.append("last_name")
+        profile, changed = self.user.profile, []
+        for field in ("first_name", "last_name"):
+            if self.cleaned_data.get(field) and not getattr(profile, field):
+                setattr(profile, field, self.cleaned_data[field])
+                changed.append(field)
         if changed:
             profile.save(update_fields=changed)
 
         organization = Organization.objects.create(
-            name=self.cleaned_data["business_name"],
-            business_type="retail",
+            name=self.cleaned_data["business_name"], business_type=self.cleaned_data["business_type"],
         )
-        Membership.objects.create(
-            user=self.user,
-            organization=organization,
-            role=Role.get_system("owner"),
-            is_active=True,
-        )
+        Membership.objects.create(user=self.user, organization=organization, role=Role.get_system("owner"), is_active=True)
         return organization
 
 
@@ -437,38 +280,20 @@ class CompleteSignupForm(BootstrapFormMixin, forms.Form):
 
 class ProfileForm(BootstrapFormMixin, forms.ModelForm):
     """
-    Backs the "Edit Profile" tab on the settings page. Bundles fields
-    from three different models behind one form: UserProfile, plus a
-    plain User.email field and a plain phone_number field that read/write
-    the user's primary PhoneNumber.
+    The "Edit profile" tab: UserProfile plus the user's email and primary phone.
+      * A different EMAIL address clears the proofs (a case or Gmail-dot change does not).
+      * A different primary PHONE clears that number's verified status (done by PhoneNumber.save).
+      * Only the field NAMES that changed are written to the audit log, never the values.
     """
 
-    MAX_PHOTO_BYTES = 5 * 1024 * 1024  # 5 MB
-
     email = forms.EmailField(required=False)
-    phone_number = forms.CharField(
-        max_length=20, required=False, label="Primary phone"
-    )
+    phone_number = forms.CharField(max_length=20, required=False, label="Primary phone")
 
     class Meta:
         model = UserProfile
-        fields = [
-            "first_name",
-            "middle_name",
-            "last_name",
-            "preferred_name",
-            "date_of_birth",
-            "gender",
-            "profile_photo",
-            "address",
-            "city",
-            "district",
-            "country",
-        ]
-        widgets = {
-            "date_of_birth": forms.DateInput(attrs={"type": "date"}),
-            "profile_photo": ProfilePhotoWidget(),
-        }
+        fields = ["first_name", "middle_name", "last_name", "preferred_name", "date_of_birth", "gender",
+                  "profile_photo", "address", "city", "district", "country"]
+        widgets = {"date_of_birth": forms.DateInput(attrs={"type": "date"}), "profile_photo": ProfilePhotoWidget()}
 
     def __init__(self, *args, user=None, **kwargs):
         self.user = user
@@ -480,81 +305,64 @@ class ProfileForm(BootstrapFormMixin, forms.ModelForm):
                 self.fields["phone_number"].initial = primary.number
 
     def clean_profile_photo(self):
-        photo = self.cleaned_data.get("profile_photo")
-        if not photo:
-            return photo
-
-        if hasattr(photo, "size") and photo.size > self.MAX_PHOTO_BYTES:
-            mb = self.MAX_PHOTO_BYTES / (1024 * 1024)
-            raise forms.ValidationError(
-                f"That image is too large — keep it under {mb:.0f} MB."
-            )
-
-        content_type = getattr(photo, "content_type", "") or ""
-        if content_type and not content_type.startswith("image/"):
-            raise forms.ValidationError(
-                "Only image files (JPG, PNG, GIF, WebP) can be used as a "
-                "profile photo."
-            )
-
-        return photo
+        return _check_image(self.cleaned_data.get("profile_photo"), "profile photo")
 
     def clean_email(self):
         email = self.cleaned_data.get("email", "").strip()
-        if email and self.user is not None:
-            if User.objects.filter(email__iexact=email).exclude(
-                pk=self.user.pk
-            ).exists():
-                raise forms.ValidationError(
-                    "Another account already uses this email."
-                )
+        if email and User.objects.filter(
+            profile__email_address_verified=True,
+        ).filter(Q(email_normalized=normalize_email(email)) | Q(email__iexact=email)).exclude(pk=self.user.pk).exists():
+            raise forms.ValidationError("This email address is already confirmed on another account.")
         return email
 
     def clean_phone_number(self):
-        number = self.cleaned_data.get("phone_number", "").strip()
-        if number and self.user is not None:
-            if PhoneNumber.objects.filter(number=number).exclude(
-                user=self.user
-            ).exists():
-                raise forms.ValidationError(
-                    "Another account already uses this phone number."
-                )
-        return number
+        raw = self.cleaned_data.get("phone_number", "").strip()
+        return _phone_for_form(raw, exclude_user=self.user) if raw else ""
 
     @transaction.atomic
     def save(self, commit=True):
         profile = super().save(commit=commit)
-        if commit and self.user is not None:
-            email = self.cleaned_data.get("email", "")
-            if email != self.user.email:
-                self.user.email = email
-                # Canonical form follows the raw email everywhere.
-                self.user.email_normalized = normalize_email(email)
-                self.user.save(update_fields=["email", "email_normalized"])
-                # Changing the address invalidates BOTH proofs. The old
-                # email was verified; the new one hasn't been. If only
-                # `email_verified` were reset, a user could set their
-                # email to someone else's address and inherit that
-                # person's Google-linking rights. Reset both.
-                profile.email_verified = False
-                profile.email_address_verified = False
-                profile.save(update_fields=[
-                    "email_verified",
-                    "email_address_verified",
-                ])
+        if not (commit and self.user is not None):
+            return profile
 
-            phone_number = self.cleaned_data.get("phone_number", "").strip()
-            if phone_number:
-                PhoneNumber.objects.update_or_create(
-                    user=self.user,
-                    is_primary=True,
-                    defaults={"number": phone_number},
-                )
+        changed = []
+        new_email = self.cleaned_data.get("email", "")
+        if new_email != self.user.email:
+            address_changed = normalize_email(new_email) != self.user.email_normalized
+            self.user.email = new_email
+            self.user.save(update_fields=["email"])
+            if address_changed:
+                changed.append("email")
+                # A new address is unproven. The contact stays confirmed only if a phone is.
+                profile.email_address_verified = False
+                profile.email_verified = self.user.phone_numbers.filter(is_verified=True).exists()
+                profile.save(update_fields=["email_address_verified", "email_verified"])
+
+        number = self.cleaned_data.get("phone_number")
+        if number:
+            primary = self.user.phone_numbers.filter(is_primary=True).first()
+            if primary is None or primary.number != number:
+                existing = self.user.phone_numbers.filter(number=number).first()
+                if existing:                                  # promote a number they already have
+                    existing.is_primary = True
+                    existing.save()
+                elif primary is None:
+                    PhoneNumber.objects.create(user=self.user, number=number, is_primary=True)
+                else:
+                    primary.number = number                   # PhoneNumber.save() clears is_verified
+                    primary.save()
+                changed.append("phone")
+
+        if changed:
+            record(AuditAction.CONTACT_CHANGED, actor=self.user, target=self.user,
+                   organization=self.user.memberships.values_list("organization_id", flat=True).first(),
+                   summary=f"{self.user.username} changed their {' and '.join(changed)}",
+                   changes={"fields": changed})
         return profile
 
 
 class PhoneNumberForm(BootstrapFormMixin, forms.ModelForm):
-    """Adds one extra phone number for the Contact tab."""
+    """Adds one more phone number (Contact tab)."""
 
     class Meta:
         model = PhoneNumber
@@ -565,15 +373,10 @@ class PhoneNumberForm(BootstrapFormMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
 
     def clean_number(self):
-        number = self.cleaned_data.get("number", "").strip()
-        if number and self.user is not None:
-            if PhoneNumber.objects.filter(number=number).exclude(
-                user=self.user
-            ).exists():
-                raise forms.ValidationError(
-                    "Another account already uses this phone number."
-                )
-        return number
+        e164 = _phone_for_form(self.cleaned_data.get("number", ""), exclude_user=self.user)
+        if self.user is not None and self.user.phone_numbers.filter(number=e164).exists():
+            raise forms.ValidationError("You already added this number.")
+        return e164
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -584,25 +387,19 @@ class PhoneNumberForm(BootstrapFormMixin, forms.ModelForm):
 
 
 class IdentityDocumentForm(BootstrapFormMixin, forms.ModelForm):
-    """Adds one identity document for the Identity tab."""
+    """Adds one optional identity document (Identity tab). The number is masked everywhere it is shown."""
 
     class Meta:
         model = IdentityDocument
-        fields = [
-            "document_type",
-            "document_number",
-            "document_photo",
-            "issue_date",
-            "expiry_date",
-        ]
-        widgets = {
-            "issue_date": forms.DateInput(attrs={"type": "date"}),
-            "expiry_date": forms.DateInput(attrs={"type": "date"}),
-        }
+        fields = ["document_type", "document_number", "document_photo", "issue_date", "expiry_date"]
+        widgets = {"issue_date": forms.DateInput(attrs={"type": "date"}), "expiry_date": forms.DateInput(attrs={"type": "date"})}
 
     def __init__(self, *args, user=None, **kwargs):
         self.user = user
         super().__init__(*args, **kwargs)
+
+    def clean_document_photo(self):
+        return _check_image(self.cleaned_data.get("document_photo"), "document photo")
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -617,35 +414,18 @@ class IdentityDocumentForm(BootstrapFormMixin, forms.ModelForm):
 # =============================================================================
 
 class UserPreferenceForm(BootstrapFormMixin, forms.ModelForm):
-    """Personal appearance/locale preferences — the Preferences tab."""
-
     class Meta:
         model = UserPreference
         fields = ["theme", "language", "timezone", "compact_mode"]
-        widgets = {
-            "theme": forms.RadioSelect,
-        }
+        widgets = {"theme": forms.RadioSelect}
 
 
 class NotificationPreferenceForm(BootstrapFormMixin, forms.ModelForm):
-    """
-    Every NotificationPreference field, via Meta.fields — not a
-    hand-maintained list.
-    """
-
     class Meta:
         model = NotificationPreference
-        fields = [
-            "daily_sales_summary",
-            "low_stock_alert",
-            "out_of_stock_alert",
-            "payment_overdue",
-            "customer_payment_received",
-            "new_login_alert",
-            "password_changed_alert",
-            "push_notifications",
-            "email_notifications",
-        ]
+        fields = ["daily_sales_summary", "sale_alerts", "low_stock_alert", "out_of_stock_alert",
+                  "payment_overdue", "customer_payment_received", "new_login_alert",
+                  "password_changed_alert", "push_notifications", "email_notifications"]
 
 
 # =============================================================================
@@ -654,15 +434,13 @@ class NotificationPreferenceForm(BootstrapFormMixin, forms.ModelForm):
 
 class InviteEmployeeForm(BootstrapFormMixin, forms.Form):
     """
-    Owner fills in a name/phone/role for a new employee. Creates an
-    Invitation, not an account directly. "Owner" is deliberately
-    excluded from the role choices.
+    Name, contact and role for a new team member. The plan limit and duplicate checks are
+    in accounts.services.create_invitation(), shared with onboarding. An existing ChumaFlow
+    account is allowed: the invitee can accept with it (ACCT-61).
     """
 
     full_name = forms.CharField(max_length=200)
-    phone_number = forms.CharField(
-        max_length=20, required=False, help_text="Used to pre-fill their username."
-    )
+    phone_number = forms.CharField(max_length=20, required=False, help_text="e.g. 088 123 4567")
     email = forms.EmailField(required=False)
     role = forms.ModelChoiceField(queryset=Role.objects.none())
 
@@ -670,74 +448,106 @@ class InviteEmployeeForm(BootstrapFormMixin, forms.Form):
         super().__init__(*args, **kwargs)
         self.organization = organization
         self.fields["role"].queryset = (
-            Role.objects
-            .filter(Q(organization__isnull=True) | Q(organization=organization))
-            .exclude(slug="owner")
+            Role.objects.filter(Q(organization__isnull=True) | Q(organization=organization)).exclude(slug="owner")
         )
+
+    def clean_phone_number(self):
+        raw = self.cleaned_data.get("phone_number", "").strip()
+        if raw and to_e164(raw) is None:
+            raise forms.ValidationError("That doesn't look like a Malawi mobile number. Try 088 123 4567.")
+        return raw
 
     def clean(self):
         cleaned = super().clean()
-        phone = cleaned.get("phone_number", "").strip()
-        email = cleaned.get("email", "").strip()
-
-        if not phone and not email:
-            raise forms.ValidationError(
-                "Provide at least a phone number or an email so they can "
-                "be reached."
-            )
-
-        if phone and PhoneNumber.objects.filter(number=phone).exists():
-            self.add_error(
-                "phone_number",
-                "This phone number is already linked to an existing account.",
-            )
-        if email and User.objects.filter(email__iexact=email).exists():
-            self.add_error(
-                "email",
-                "This email is already linked to an existing account.",
-            )
-
+        if not cleaned.get("phone_number") and not cleaned.get("email") and not self.errors:
+            raise forms.ValidationError("Provide a phone number or an email so they can be reached.")
         return cleaned
-
-    def save(self, invited_by):
-        return Invitation.objects.create(
-            organization=self.organization,
-            role=self.cleaned_data["role"],
-            invited_by=invited_by,
-            full_name=self.cleaned_data["full_name"],
-            phone_number=self.cleaned_data["phone_number"],
-            email=self.cleaned_data["email"],
-        )
 
 
 class AcceptInvitationForm(BootstrapFormMixin, forms.Form):
-    """The employee-facing half of the invite flow: pick a username and password."""
+    """The employee picks a username and a password that passes the same rules as signup (ACCT-42)."""
 
     username = forms.CharField(max_length=150)
     password1 = forms.CharField(widget=forms.PasswordInput, label="Password")
     password2 = forms.CharField(widget=forms.PasswordInput, label="Confirm password")
 
-    error_messages = {
-        "password_mismatch": "Those passwords don't match — check both fields.",
-    }
+    def __init__(self, *args, invitation=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.invitation = invitation
 
     def clean_username(self):
-        username = self.cleaned_data.get("username", "").strip()
-        if not username:
-            raise forms.ValidationError("Choose a username.")
+        username = validate_username(self.cleaned_data.get("username", ""))
         if User.objects.filter(username__iexact=username).exists():
-            raise forms.ValidationError(
-                f"'{username}' is already taken — try a different one."
-            )
+            raise forms.ValidationError(f"'{username}' is already taken. Try a different one.")
         return username
 
     def clean(self):
         cleaned = super().clean()
-        p1 = cleaned.get("password1")
-        p2 = cleaned.get("password2")
+        p1, p2 = cleaned.get("password1"), cleaned.get("password2")
         if p1 and p2 and p1 != p2:
-            raise forms.ValidationError(
-                self.error_messages["password_mismatch"],
-                code="password_mismatch",
-            )
+            self.add_error("password2", "Those passwords don't match. Check both fields.")
+        elif p1:
+            candidate = User(username=cleaned.get("username", ""), email=getattr(self.invitation, "email", ""))
+            try:
+                password_validation.validate_password(p1, user=candidate)
+            except ValidationError as error:
+                self.add_error("password1", error)
         return cleaned
+
+
+class TeamMemberForm(BootstrapFormMixin, forms.Form):
+    """Owner edits a team member's details and role (ACCT-63). Owners themselves can't be edited here."""
+
+    first_name = forms.CharField(max_length=150)
+    last_name = forms.CharField(max_length=150, required=False)
+    phone_number = forms.CharField(max_length=20, required=False, label="Phone")
+    job_title = forms.CharField(max_length=100, required=False)
+    role = forms.ModelChoiceField(queryset=Role.objects.none())
+
+    def __init__(self, *args, membership, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.membership = membership
+        self.fields["role"].queryset = (
+            Role.objects.filter(Q(organization__isnull=True) | Q(organization=membership.organization)).exclude(slug="owner")
+        )
+        if not self.is_bound:
+            user = membership.user
+            profile = getattr(user, "profile", None)
+            primary = user.phone_numbers.filter(is_primary=True).first()
+            employee = getattr(membership, "employee_profile", None)
+            self.initial = {
+                "first_name": getattr(profile, "first_name", ""), "last_name": getattr(profile, "last_name", ""),
+                "phone_number": primary.number if primary else "", "job_title": getattr(employee, "job_title", ""),
+                "role": membership.role_id,
+            }
+
+    def clean_phone_number(self):
+        raw = self.cleaned_data.get("phone_number", "").strip()
+        return _phone_for_form(raw, exclude_user=self.membership.user) if raw else ""
+
+    @transaction.atomic
+    def save(self, *, changed_by):
+        from . import services
+        user = self.membership.user
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.first_name, profile.last_name = self.cleaned_data["first_name"], self.cleaned_data["last_name"]
+        profile.save(update_fields=["first_name", "last_name"])
+
+        number = self.cleaned_data.get("phone_number")
+        if number and not user.phone_numbers.filter(number=number, is_primary=True).exists():
+            existing = user.phone_numbers.filter(number=number).first()
+            primary = user.phone_numbers.filter(is_primary=True).first()
+            if existing:
+                existing.is_primary = True
+                existing.save()
+            elif primary:
+                primary.number = number
+                primary.save()
+            else:
+                PhoneNumber.objects.create(user=user, number=number, is_primary=True)
+
+        employee, _ = EmployeeProfile.objects.get_or_create(membership=self.membership)
+        employee.job_title = self.cleaned_data["job_title"]
+        employee.save(update_fields=["job_title"])
+
+        services.change_role(self.membership, self.cleaned_data["role"], by=changed_by)

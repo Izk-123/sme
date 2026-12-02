@@ -1,91 +1,49 @@
-# accounts/views.py
 """
-Authentication, profile, team, settings, and invitation views.
+Accounts HTTP layer. Business rules live in accounts.services; these views only collect
+input, call a service and choose the next page.
 
-This module is the accounts app's HTTP surface. It covers six distinct
-flows that all touch the User model but are otherwise unrelated:
-
-  1. Signup + contact verification       (SignupView, VerifyEmailView,
-                                          ResendVerificationEmailView,
-                                          VerifyEmailRequiredView)
-  2. Login / logout / password change    (BusinessLoginView,
-                                          ChangePasswordView)
-  3. Post-login routing                  (PostLoginRouterView,
-                                          CompleteSignupView)
-  4. The single "my account" page        (SettingsView, ProfileRedirectView)
-  5. Team management (owner-only)        (TeamListView, InviteEmployeeView,
-                                          InviteSuccessView,
-                                          ToggleEmployeeActiveView)
-  6. Invitation acceptance (public)      (AcceptInvitationView)
-
-Design rules applied throughout:
-
-  * request.organization / request.membership are populated once per
-    request by core.middleware.CurrentMembershipMiddleware and must be
-    read from there — never re-resolved via request.user.membership.
-
-  * Role and organization checks come from core.permissions mixins
-    (RoleRequiredMixin, SubscriptionWriteRequiredMixin), not from
-    ad-hoc `if request.user.role == "owner"` checks.
-
-  * Verification sends are always best-effort. A broken SMTP server or
-    an unreachable WhatsApp API must never 500 a signup or invitation.
-
-  * Tokens are opaque and signed, not stored as rows. They encode the
-    channel that delivered them — see accounts.verification — because
-    "user clicked a link we sent" is not the same statement as "user
-    proved the email address". Email-delivered links flip both flags;
-    WhatsApp-delivered links flip only the contact flag.
-
-  * Both login paths — our own BusinessLoginView and django-allauth's
-    Google sign-in — funnel through PostLoginRouterView, so the
-    "where do I send this user?" decision lives in exactly one place.
+Design rules:
+  * request.organization / request.membership come from CurrentMembershipMiddleware.
+  * Access is declared with core.permissions (required_permission), never role lists.
+  * login() always names its backend: two backends are configured, so a bare login() raises.
+  * Verification sends are best-effort and throttled; a failed send never breaks signup.
 """
+import logging
 
+from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login
+from django.contrib.auth import login, logout
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import LoginView, PasswordChangeView
 from django.core import signing
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
-from django.utils import timezone
 from django.views import View
 from django.views.generic import CreateView, ListView, RedirectView
 
-from core.permissions import RoleRequiredMixin, SubscriptionWriteRequiredMixin
+from core.audit import client_ip, record
+from core.models import AuditAction
+from core.permissions import (
+    OrganizationMixin, Perm, PermissionRequiredMixin, SubscriptionWriteRequiredMixin,
+    permissions_for_role,
+)
 
-from .email_normalization import normalize_email
+from . import services, throttle
 from .forms import (
-    AcceptInvitationForm,
-    CompleteSignupForm,
-    IdentityDocumentForm,
-    InviteEmployeeForm,
-    LoginForm,
-    NotificationPreferenceForm,
-    PhoneNumberForm,
-    ProfileForm,
-    SignupForm,
-    StyledPasswordChangeForm,
-    UserPreferenceForm,
+    AcceptInvitationForm, CompleteSignupForm, IdentityDocumentForm, InviteEmployeeForm, LoginForm,
+    NotificationPreferenceForm, PasswordResetRequestForm, PhoneNumberForm, ProfileForm, SignupForm,
+    StyledPasswordChangeForm, StyledSetPasswordForm, TeamMemberForm, UserPreferenceForm,
 )
-from .models import (
-    Invitation,
-    Membership,
-    NotificationPreference,
-    PhoneNumber,
-    User,
-    UserPreference,
-    UserProfile,
-)
+from .models import Invitation, Membership, NotificationPreference, User, UserPreference, UserProfile
 from .verification import (
-    CHANNEL_EMAIL,
-    CHANNEL_WHATSAPP,
-    send_verification,
-    send_verification_email,
-    verify_token,
+    CHANNEL_EMAIL, CHANNEL_WHATSAPP, read_token, send_verification, send_verification_email,
 )
+
+logger = logging.getLogger(__name__)
+
+BACKEND = "accounts.backends.IdentifierBackend"
+BUSY = "Please wait a moment before trying again."
 
 
 # =============================================================================
@@ -94,192 +52,114 @@ from .verification import (
 
 class SignupView(CreateView):
     """
-    Creates the Organization + owner User + Profile + Membership in one
-    step, then dispatches the confirmation link over whichever channel
-    the user picked.
-
-    Sequencing with EmailVerificationMiddleware: this view redirects to
-    /onboarding/ after login, but for a fresh account
-    profile.email_verified is False, so the middleware intercepts and
-    bounces the user to /verify-email/required/. That's by design.
+    Creates user, profile, business and owner membership, signs the owner in, and sends the
+    confirmation link by the chosen channel. Verification is a SOFT gate (ACCT-25): the owner
+    goes straight to onboarding and is only asked to confirm for risky actions.
     """
 
     form_class = SignupForm
     template_name = "accounts/signup.html"
     success_url = reverse_lazy("onboarding")
 
+    def post(self, request, *args, **kwargs):
+        # Each signup creates a business, so cap them per address (10 per hour).
+        if not throttle.allow("signup", client_ip(request) or "unknown", limit=10, window=3600):
+            messages.error(request, "Too many signups from this connection. Try again later.")
+            return redirect("signup")
+        return super().post(request, *args, **kwargs)
+
     def form_valid(self, form):
         try:
             user = form.save()
         except IntegrityError:
-            messages.error(
-                self.request,
-                "That username or email was just taken. Please try again.",
-            )
+            messages.error(self.request, "That username was just taken. Please try again.")
             return self.form_invalid(form)
 
-        login(self.request, user)
+        login(self.request, user, backend=BACKEND)
 
         channel = form.cleaned_data["verification_channel"]
         label = "email" if channel == CHANNEL_EMAIL else "WhatsApp"
-
         if send_verification(user, channel):
-            messages.info(
-                self.request,
-                f"Check your {label} to confirm your account.",
-            )
+            messages.info(self.request, f"Check your {label} to confirm your account.")
         else:
-            messages.warning(
-                self.request,
-                f"We couldn't send your {label} confirmation right now — "
-                f"you can try again from Settings.",
-            )
-
+            messages.warning(self.request, f"We couldn't send your {label} confirmation right now. You can try again from Settings.")
         return redirect(self.success_url)
 
 
 class VerifyEmailView(View):
     """
-    Public — the link from either channel. Handles both, but treats
-    them differently:
-
-      * An email-delivered link proves the EMAIL ADDRESS — flips both
-        `email_verified` and `email_address_verified`.
-
-      * A WhatsApp-delivered link proves only the CONTACT — flips
-        `email_verified` (the "app unlocked" flag) but leaves
-        `email_address_verified` alone, because WhatsApp says nothing
-        about the inbox.
-
-    Tokens issued before the channel was encoded in them carry no
-    channel — treated as "proven nothing specifically", which is the
-    safe default.
+    Public: the link from either channel. services.confirm_contact() decides what it proves.
+    An email link proves the email address; a WhatsApp link proves that phone number only.
     """
 
     def get(self, request, token):
         try:
-            user_id, channel = verify_token(token)
+            data = read_token(token)
         except signing.SignatureExpired:
-            messages.error(
-                request,
-                "That confirmation link has expired. Request a new one "
-                "from Settings.",
-            )
+            messages.error(request, "That confirmation link has expired. Request a new one from Settings.")
             return redirect("login")
         except signing.BadSignature:
             messages.error(request, "That confirmation link isn't valid.")
             return redirect("login")
 
-        profile = (
-            UserProfile.objects
-            .filter(user_id=user_id)
-            .select_related("user")
-            .first()
-        )
-        if not profile:
-            messages.error(request, "That confirmation link isn't valid.")
-            return redirect("login")
+        was_confirmed = UserProfile.objects.filter(user_id=data.user_id, email_verified=True).exists()
+        try:
+            kind = services.confirm_contact(data)
+        except services.ServiceError as error:
+            messages.error(request, str(error))
+            return redirect("login" if not request.user.is_authenticated else "settings")
 
-        first_time = not profile.email_verified
-
-        update_fields = []
-        if not profile.email_verified:
-            profile.email_verified = True
-            update_fields.append("email_verified")
-
-        # The channel decides whether the EMAIL ADDRESS itself is
-        # proven. Tokens issued before the channel field existed carry
-        # channel=None — not treated as email proof, since we can't
-        # know which transport delivered them.
-        if channel == CHANNEL_EMAIL and not profile.email_address_verified:
-            profile.email_address_verified = True
-            update_fields.append("email_address_verified")
-
-        if update_fields:
-            profile.save(update_fields=update_fields)
-
-        if channel == CHANNEL_EMAIL:
-            messages.success(request, "Email confirmed.")
-        elif channel == CHANNEL_WHATSAPP:
-            messages.success(request, "Phone confirmed.")
-        else:
-            messages.success(request, "Account confirmed.")
-
+        messages.success(request, {"email": "Email confirmed.", "phone": "Phone confirmed."}.get(kind, "Account confirmed."))
         if not request.user.is_authenticated:
             return redirect("login")
 
-        if first_time:
-            org = getattr(request, "organization", None)
-            if org is not None and not org.onboarding_completed:
-                return redirect("onboarding")
-
+        org = getattr(request, "organization", None)
+        if not was_confirmed and org is not None and not org.onboarding_completed:
+            return redirect("onboarding")
         return redirect("home")
 
 
 class ResendVerificationEmailView(LoginRequiredMixin, View):
     """
-    POST-only, from Settings → Security (and the verify gate page).
-
-    Uses the channel the user picked at signup, stored on
-    UserProfile.preferred_verification_channel, so the resend goes out
-    the same way the original did.
-
-    Supports a `?force=email` query param, used by the Settings page's
-    "Verify my email" button. That button exists so a user who verified
-    via WhatsApp has a path back into proving their email — required
-    for Google account linking.
+    POST from Settings. `?force=email` or `?force=whatsapp` overrides the stored preference
+    (so a WhatsApp user can still prove their email, which Google linking needs).
+    Throttled: one send a minute and ten a day per user.
     """
 
     def post(self, request):
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
         settings_url = f"{reverse('settings')}#security"
 
-        if profile.email_verified and profile.email_address_verified:
-            messages.info(request, "Your account is already confirmed.")
+        phone = request.user.phone_numbers.filter(is_primary=True).first()
+        if profile.email_verified and profile.email_address_verified and (phone is None or phone.is_verified):
+            messages.info(request, "Everything is already confirmed.")
             return redirect(settings_url)
 
-        # The `?force=email` query param overrides the stored preference.
-        force_email = request.GET.get("force") == "email"
-        if force_email:
-            channel = CHANNEL_EMAIL
-        else:
-            channel = profile.preferred_verification_channel or CHANNEL_EMAIL
-
+        forced = request.GET.get("force")
+        channel = forced if forced in (CHANNEL_EMAIL, CHANNEL_WHATSAPP) else (profile.preferred_verification_channel or CHANNEL_EMAIL)
         label = "email" if channel == CHANNEL_EMAIL else "WhatsApp"
 
         if channel == CHANNEL_EMAIL and not request.user.email:
-            messages.error(
-                request,
-                "Add an email address in the Contact tab first.",
-            )
+            messages.error(request, "Add an email address in the Contact tab first.")
             return redirect(settings_url)
-        if channel == CHANNEL_WHATSAPP and not request.user.phone_numbers.filter(
-            is_primary=True
-        ).exists():
-            messages.error(
-                request,
-                "Add a WhatsApp number in the Contact tab first.",
-            )
+        if channel == CHANNEL_WHATSAPP and phone is None:
+            messages.error(request, "Add a WhatsApp number in the Contact tab first.")
             return redirect(settings_url)
 
-        if send_verification(request.user, channel):
+        if not (throttle.allow("verify-minute", request.user.pk, 1, 60)
+                and throttle.allow("verify-day", request.user.pk, 10, 86400)):
+            messages.warning(request, BUSY)
+            return redirect(settings_url)
+
+        if send_verification(request.user, channel, phone=phone if channel == CHANNEL_WHATSAPP else None):
             messages.success(request, f"Confirmation link sent by {label}.")
         else:
-            messages.error(
-                request,
-                f"Couldn't send the {label} confirmation right now — "
-                f"try again shortly.",
-            )
+            messages.error(request, f"Couldn't send the {label} confirmation right now. Try again shortly.")
         return redirect(settings_url)
 
 
 class VerifyEmailRequiredView(LoginRequiredMixin, View):
-    """
-    Where EmailVerificationMiddleware sends users with unverified
-    contact info. The template reads
-    request.user.profile.preferred_verification_channel to pick the
-    right wording.
-    """
+    """Where the soft gate sends someone who tried a risky action (invite, pay, export) unconfirmed."""
 
     template_name = "accounts/verify_email_required.html"
 
@@ -288,27 +168,23 @@ class VerifyEmailRequiredView(LoginRequiredMixin, View):
 
 
 # =============================================================================
-# 2. LOGIN / PASSWORD CHANGE
+# 2. SIGN-IN, PASSWORDS
 # =============================================================================
 
 class BusinessLoginView(LoginView):
     template_name = "accounts/login.html"
     authentication_form = LoginForm
+    redirect_authenticated_user = True
 
     def get_success_url(self):
-        """
-        Funnel both login paths through one place. PostLoginRouterView
-        decides where to send the user based on whether they have a
-        Membership and whether their business has finished onboarding.
-        """
-        return reverse("post_login_router")
+        # A safe ?next= (for example an invitation link) wins; otherwise the router decides.
+        return self.get_redirect_url() or reverse("post_login_router")
 
 
 class ChangePasswordView(LoginRequiredMixin, PasswordChangeView):
     """
-    Any logged-in user can change their own password here. This is also
-    where employees who accepted an invitation land first if
-    must_change_password is set.
+    Change your own password (also where must_change_password sends you). Django keeps this
+    session signed in and signs every OTHER device out, because the session hash changes.
     """
 
     form_class = StyledPasswordChangeForm
@@ -317,12 +193,67 @@ class ChangePasswordView(LoginRequiredMixin, PasswordChangeView):
 
     def form_valid(self, form):
         response = super().form_valid(form)
-        # Clear the flag *after* the password has actually been changed.
-        if self.request.user.must_change_password:
-            self.request.user.must_change_password = False
-            self.request.user.save(update_fields=["must_change_password"])
-        messages.success(self.request, "Password changed.")
+        user = self.request.user
+        if user.must_change_password:
+            user.must_change_password = False
+            user.save(update_fields=["must_change_password"])
+        record(AuditAction.PASSWORD_CHANGED, request=self.request, target=user, summary=f"{user.username} changed their password")
+        services.send_security_alert(user, kind="password_changed")
+        messages.success(self.request, "Password changed. Other devices were signed out.")
         return response
+
+
+class PasswordResetRequestView(View):
+    """
+    Forgot password (ACCT-43). The reply is IDENTICAL whether or not an account matched, and a
+    link only goes to a VERIFIED email or phone of that account. Limited per person and per address.
+    """
+
+    template_name = "accounts/password_reset_request.html"
+
+    def get(self, request):
+        return render(request, self.template_name, {"form": PasswordResetRequestForm()})
+
+    def post(self, request):
+        form = PasswordResetRequestForm(request.POST)
+        if form.is_valid():
+            identifier = form.cleaned_data["identifier"]
+            if (throttle.allow("reset-id", throttle.canonical(identifier), 5, 3600)
+                    and throttle.allow("reset-ip", client_ip(request) or "unknown", 20, 3600)):
+                services.request_password_reset(identifier)
+            messages.info(request, "If that matches an account with a confirmed email or phone, we have sent a link to reset the password.")
+            return redirect("login")
+        return render(request, self.template_name, {"form": form})
+
+
+class PasswordResetConfirmView(View):
+    """The one-time link, for self-service resets and for resets an owner issued to staff (ACCT-44)."""
+
+    template_name = "accounts/password_reset_confirm.html"
+
+    def get(self, request, uidb64, token):
+        user = services.user_from_reset(uidb64, token)
+        if user is None:
+            return render(request, self.template_name, {"invalid": True})
+        return render(request, self.template_name, {"form": StyledSetPasswordForm(user)})
+
+    def post(self, request, uidb64, token):
+        user = services.user_from_reset(uidb64, token)
+        if user is None:
+            return render(request, self.template_name, {"invalid": True})
+        form = StyledSetPasswordForm(user, request.POST)
+        if not form.is_valid():
+            return render(request, self.template_name, {"form": form})
+        form.save()
+        if user.must_change_password:
+            user.must_change_password = False
+            user.save(update_fields=["must_change_password"])
+        record(AuditAction.PASSWORD_CHANGED, request=request, actor=user, target=user,
+               organization=user.memberships.values_list("organization_id", flat=True).first(),
+               summary=f"{user.username} set a new password with a reset link")
+        services.send_security_alert(user, kind="password_changed")
+        messages.success(request, "Password changed. Sign in with your new password.")
+        return redirect("login")
 
 
 # =============================================================================
@@ -331,296 +262,270 @@ class ChangePasswordView(LoginRequiredMixin, PasswordChangeView):
 
 class PostLoginRouterView(LoginRequiredMixin, View):
     """
-    Single landing point after ANY successful login.
-
-    Routing rules, in priority order:
-
-      1. No active Membership yet  →  /complete-signup/
-      2. Membership exists, business not onboarded  →  /onboarding/
-      3. Otherwise  →  /dashboard/
-
-    Rule 2 checks `Organization.onboarding_completed`, not
-    `enabled_modules` — the two are deliberately separate.
+    One landing point after ANY sign-in (ours and Google's):
+      never had a business               -> complete signup
+      had one, every membership is off   -> signed out with a clear message (ACCT-16)
+      owner of an unfinished business    -> onboarding
+      otherwise                          -> dashboard
     """
 
     def get(self, request):
-        if not request.user.memberships.filter(is_active=True).exists():
+        memberships = request.user.memberships
+        active = memberships.filter(is_active=True).select_related("organization", "role").first()
+
+        if active is None:
+            if memberships.exists():
+                logout(request)            # flush the session first, then add the message
+                messages.error(request, "Your access to this business has been switched off. Ask the business owner to switch it back on.")
+                return redirect("login")
             return redirect("complete_signup")
 
-        membership = getattr(request, "membership", None)
-        if membership is None:
-            membership = (
-                request.user.memberships
-                .filter(is_active=True)
-                .select_related("organization")
-                .first()
-            )
-        if membership and not membership.organization.onboarding_completed:
+        can_configure = Perm.ORG_CONFIGURE in permissions_for_role(active.role.slug)
+        if can_configure and not active.organization.onboarding_completed:
             return redirect("onboarding")
-
         return redirect("home")
 
 
 class CompleteSignupView(LoginRequiredMixin, View):
-    """
-    Where a new Google user lands if they have no Membership yet.
-
-    Only reachable when the user has no active Membership. Users who
-    already have one are redirected to the normal router.
-    """
+    """New Google users with no business yet. Anyone who ever had a membership goes back to the router."""
 
     template_name = "accounts/complete_signup.html"
 
     def get(self, request):
-        if request.user.memberships.filter(is_active=True).exists():
+        if request.user.memberships.exists():
             return redirect("post_login_router")
-
-        form = CompleteSignupForm(user=request.user)
-        return render(request, self.template_name, {"form": form})
+        return render(request, self.template_name, {"form": CompleteSignupForm(user=request.user)})
 
     def post(self, request):
-        if request.user.memberships.filter(is_active=True).exists():
+        if request.user.memberships.exists():
             return redirect("post_login_router")
-
         form = CompleteSignupForm(request.POST, user=request.user)
         if not form.is_valid():
             return render(request, self.template_name, {"form": form})
-
         organization = form.save()
-
-        messages.success(
-            request,
-            f"Welcome! {organization.name} is ready to set up.",
-        )
+        messages.success(request, f"Welcome! {organization.name} is ready to set up.")
         return redirect("onboarding")
 
 
 # =============================================================================
-# 4. THE SINGLE "MY ACCOUNT" PAGE
+# 4. "MY ACCOUNT"
 # =============================================================================
 
 class ProfileRedirectView(LoginRequiredMixin, RedirectView):
-    """
-    /profile/ used to be its own page; it's folded into /settings/ now.
-    Kept as a redirect so old links/bookmarks still land somewhere
-    sensible.
-    """
-
     pattern_name = "settings"
     permanent = False
 
 
 class SettingsView(LoginRequiredMixin, View):
-    """
-    The single "my account" page: Profile, Contact, Identity, Security,
-    Notifications, Preferences, and Businesses tabs. Each tab-pane holds
-    its own independent <form method="post">, tagged with a hidden
-    `form_name` field so post() knows which one was submitted.
-    """
+    """Profile, Contact, Identity, Security, Notifications, Preferences and Businesses tabs. Each tab posts its own form_name."""
 
     template_name = "accounts/settings.html"
+    FORM_TAB = {"profile": "profile", "phone": "contact", "identity": "identity",
+                "preferences": "preferences", "notifications": "notifications"}
+    FORM_KEY = {"profile": "profile_form", "phone": "phone_form", "identity": "identity_form",
+                "preferences": "preference_form", "notifications": "notification_form"}
 
-    FORM_TAB = {
-        "profile": "profile",
-        "phone": "contact",
-        "identity": "identity",
-        "preferences": "preferences",
-        "notifications": "notifications",
-    }
-
-    def _build_forms(self, request, submitted_name=None, data=None, files=None):
+    def _build_forms(self, request, submitted=None, data=None, files=None):
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
         preferences, _ = UserPreference.objects.get_or_create(user=request.user)
-        notification_prefs, _ = NotificationPreference.objects.get_or_create(
-            user=request.user
-        )
+        notification_prefs, _ = NotificationPreference.objects.get_or_create(user=request.user)
 
         def bound(name):
-            return data if submitted_name == name else None
+            return data if submitted == name else None
+
+        def bound_files(name):
+            return files if submitted == name else None
 
         return {
             "profile": profile,
-            "profile_form": ProfileForm(
-                bound("profile"),
-                files if submitted_name == "profile" else None,
-                instance=profile,
-                user=request.user,
-            ),
+            "profile_form": ProfileForm(bound("profile"), bound_files("profile"), instance=profile, user=request.user),
             "phone_form": PhoneNumberForm(bound("phone"), user=request.user),
-            "identity_form": IdentityDocumentForm(
-                bound("identity"),
-                files if submitted_name == "identity" else None,
-                user=request.user,
-            ),
-            "preference_form": UserPreferenceForm(
-                bound("preferences"), instance=preferences
-            ),
-            "notification_form": NotificationPreferenceForm(
-                bound("notifications"), instance=notification_prefs
-            ),
+            "identity_form": IdentityDocumentForm(bound("identity"), bound_files("identity"), user=request.user),
+            "preference_form": UserPreferenceForm(bound("preferences"), instance=preferences),
+            "notification_form": NotificationPreferenceForm(bound("notifications"), instance=notification_prefs),
         }
 
     def get(self, request):
         return self._render(request, self._build_forms(request))
 
     def post(self, request):
-        form_name = request.POST.get("form_name")
-        forms = self._build_forms(
-            request,
-            submitted_name=form_name,
-            data=request.POST,
-            files=request.FILES,
-        )
-
-        key = {
-            "profile": "profile_form",
-            "phone": "phone_form",
-            "identity": "identity_form",
-            "preferences": "preference_form",
-            "notifications": "notification_form",
-        }.get(form_name)
-
+        name = request.POST.get("form_name")
+        forms = self._build_forms(request, submitted=name, data=request.POST, files=request.FILES)
+        key = self.FORM_KEY.get(name)
         if key and forms[key].is_valid():
             forms[key].save()
             messages.success(request, "Saved.")
-            tab = self.FORM_TAB.get(form_name, "profile")
-            return redirect(f"{reverse('settings')}#{tab}")
-
+            return redirect(f"{reverse('settings')}#{self.FORM_TAB[name]}")
         return self._render(request, forms)
 
     def _render(self, request, forms):
         context = dict(forms)
         context.update({
-            "memberships": request.user.memberships.select_related(
-                "organization", "role"
-            ),
+            "memberships": request.user.memberships.select_related("organization", "role"),
             "phone_numbers": request.user.phone_numbers.all(),
-            "identities": request.user.identity_documents.all(),
-            "primary_phone": request.user.phone_numbers.filter(
-                is_primary=True
-            ).first(),
+            "identities": request.user.identity_documents.all(),        # templates show .masked_number
+            "primary_phone": request.user.phone_numbers.filter(is_primary=True).first(),
         })
         return render(request, self.template_name, context)
 
 
 # =============================================================================
-# 5. TEAM MANAGEMENT (owner-only)
+# 5. TEAM (permission: team.manage)
 # =============================================================================
 
-class TeamMixin(LoginRequiredMixin, RoleRequiredMixin):
-    """
-    Shared by every team-management view: owner only, scoped to
-    request.organization.
-    """
+class TeamMixin(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin):
+    """Every team view: needs team.manage and is scoped to request.organization."""
 
-    allowed_roles = ["owner"]
+    required_permission = Perm.TEAM_MANAGE
+
+    def get_member(self, pk, *, allow_owner=False):
+        membership = get_object_or_404(
+            Membership.objects.select_related("user", "role", "user__profile"),
+            pk=pk, organization=self.request.organization,
+        )
+        return membership
 
 
 class TeamListView(TeamMixin, ListView):
-    """
-    Shows every membership in the owner's current business.
-    """
-
     template_name = "accounts/team_list.html"
     context_object_name = "memberships"
 
     def get_queryset(self):
-        # Deliberately NOT filtering is_active=True — inactive
-        # memberships need to stay visible so they can be reactivated.
+        # Inactive members stay visible so they can be switched back on.
         return (
-            Membership.objects
-            .filter(organization=self.request.organization)
+            Membership.objects.filter(organization=self.request.organization)
             .exclude(user=self.request.user)
-            .select_related("user", "role", "user__profile")
-            .order_by("user__username")
+            .select_related("user", "role", "user__profile").order_by("user__username")
         )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["pending_invitations"] = Invitation.objects.pending().filter(organization=self.request.organization).select_related("role")
+        return context
 
 
 class InviteEmployeeView(TeamMixin, SubscriptionWriteRequiredMixin, View):
-    """
-    Owner fills in name/phone/role; an Invitation is created and its
-    link shown once on invite_success.html via session storage.
-    """
+    """Creates an invitation through services.create_invitation (plan limit included)."""
 
     template_name = "accounts/invite_employee.html"
 
     def get(self, request):
-        form = InviteEmployeeForm(organization=request.organization)
-        return render(request, self.template_name, {"form": form})
+        return render(request, self.template_name, {"form": InviteEmployeeForm(organization=request.organization)})
 
     def post(self, request):
-        form = InviteEmployeeForm(
-            request.POST, organization=request.organization
-        )
+        form = InviteEmployeeForm(request.POST, organization=request.organization)
         if form.is_valid():
-            invitation = form.save(invited_by=request.user)
-            request.session["last_invite_link"] = request.build_absolute_uri(
-                reverse(
-                    "accept_invitation",
-                    kwargs={"token": invitation.token},
+            try:
+                invitation = services.create_invitation(
+                    organization=request.organization, role=form.cleaned_data["role"], invited_by=request.user,
+                    full_name=form.cleaned_data["full_name"], phone=form.cleaned_data["phone_number"],
+                    email=form.cleaned_data["email"],
                 )
-            )
-            request.session["last_invite_name"] = invitation.full_name
-            return redirect("invite_success")
+            except services.InvitationError as error:
+                form.add_error(None, str(error))
+            else:
+                path = reverse("accept_invitation", kwargs={"token": invitation.token})
+                request.session["last_invite_link"] = f"{settings.BASE_URL.rstrip('/')}{path}"
+                request.session["last_invite_name"] = invitation.full_name
+                return redirect("invite_success")
         return render(request, self.template_name, {"form": form})
 
 
 class InviteSuccessView(TeamMixin, View):
-    """
-    Shows the generated invite link exactly once, then clears it from
-    the session.
-    """
+    """Shows the new invite link ONCE, then clears it from the session."""
 
     def get(self, request):
         link = request.session.pop("last_invite_link", None)
         name = request.session.pop("last_invite_name", None)
         if not link:
             return redirect("team_list")
-        return render(
-            request,
-            "accounts/invite_success.html",
-            {"invite_link": link, "invite_name": name},
-        )
+        return render(request, "accounts/invite_success.html", {"invite_link": link, "invite_name": name})
+
+
+class RevokeInvitationView(TeamMixin, View):
+    def post(self, request, pk):
+        invitation = get_object_or_404(Invitation, pk=pk, organization=request.organization)
+        try:
+            services.revoke_invitation(invitation, by=request.user)
+            messages.success(request, f"Invitation for {invitation.full_name} revoked.")
+        except services.InvitationError as error:
+            messages.error(request, str(error))
+        return redirect("team_list")
+
+
+class TeamMemberEditView(TeamMixin, View):
+    """Edit a team member's details and role. Owners can't be edited here."""
+
+    template_name = "accounts/team_member_edit.html"
+
+    def _load(self, pk):
+        membership = self.get_member(pk)
+        return membership if membership.role.slug != "owner" and membership.user_id != self.request.user.pk else None
+
+    def get(self, request, pk):
+        membership = self._load(pk)
+        if membership is None:
+            messages.error(request, "That person can't be edited here.")
+            return redirect("team_list")
+        return render(request, self.template_name, {"membership": membership, "form": TeamMemberForm(membership=membership)})
+
+    def post(self, request, pk):
+        membership = self._load(pk)
+        if membership is None:
+            return redirect("team_list")
+        form = TeamMemberForm(request.POST, membership=membership)
+        if form.is_valid():
+            try:
+                form.save(changed_by=request.user)
+            except services.ServiceError as error:
+                form.add_error(None, str(error))
+            else:
+                messages.success(request, "Saved.")
+                return redirect("team_list")
+        return render(request, self.template_name, {"membership": membership, "form": form})
 
 
 class ToggleEmployeeActiveView(TeamMixin, View):
-    """
-    Deactivates/reactivates a membership. Scoped to request.organization
-    so an owner can never touch another business's members, and excludes
-    the owner themselves.
-    """
+    """Switch a person on or off. Never deletes, never switches off the last owner."""
 
-    def post(self, request, *args, **kwargs):
-        membership = get_object_or_404(
-            Membership,
-            pk=kwargs["pk"],
-            organization=request.organization,
-        )
-
-        if membership.user_id == request.user.id:
-            messages.error(request, "You can't deactivate your own account.")
-            return redirect("team_list")
-
-        will_reactivate = not membership.is_active
-        if will_reactivate:
-            subscription = getattr(request, "subscription", None)
-            if subscription is not None and not subscription.can_write:
-                messages.error(
-                    request,
-                    "Your subscription needs renewing before you can add "
-                    "team members back. You can still deactivate existing "
-                    "members.",
-                )
-                return redirect("subscription_detail")
-
-        membership.is_active = not membership.is_active
-        membership.save(update_fields=["is_active"])
-        messages.success(
-            request,
-            f"{membership.user.username} is now "
-            f"{'active' if membership.is_active else 'inactive'}.",
-        )
+    def post(self, request, pk):
+        membership = self.get_member(pk)
+        try:
+            updated = services.set_membership_active(membership, not membership.is_active, by=request.user)
+        except services.ServiceError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, f"{membership.user.username} is now {'active' if updated.is_active else 'inactive'}.")
         return redirect("team_list")
+
+
+class ResetAccessView(TeamMixin, SubscriptionWriteRequiredMixin, View):
+    """
+    Issue a one-time reset link for a team member (ACCT-44). The owner passes it on; the
+    employee chooses their own password. A password is never generated or shown.
+    """
+
+    def post(self, request, pk):
+        membership = self.get_member(pk)
+        if membership.role.slug == "owner" or membership.user_id == request.user.pk:
+            messages.error(request, "Access for this account can't be reset here.")
+            return redirect("team_list")
+        request.session["last_reset_link"] = services.make_reset_link(membership.user)
+        request.session["last_reset_name"] = membership.user.username
+        record(AuditAction.ACCESS_RESET, request=request, target=membership,
+               summary=f"Reset link issued for {membership.user.username}")
+        return redirect("reset_access_done")
+
+
+class ResetAccessDoneView(TeamMixin, View):
+    """Shows the reset link ONCE."""
+
+    def get(self, request):
+        link = request.session.pop("last_reset_link", None)
+        name = request.session.pop("last_reset_name", None)
+        if not link:
+            return redirect("team_list")
+        return render(request, "accounts/reset_access_done.html", {"reset_link": link, "member_name": name})
 
 
 # =============================================================================
@@ -629,113 +534,59 @@ class ToggleEmployeeActiveView(TeamMixin, View):
 
 class AcceptInvitationView(View):
     """
-    Public — no login required. This is the link an owner shares with a
-    new employee. The employee picks their own username and password
-    here, which creates their User + Profile + Membership.
-
-    Verification here is intentionally email-only. The inviter chooses
-    how to reach the invitee outside the app, and any email the inviter
-    provided is what we verify against. If the invitation has no email,
-    the user is created with no email and EmailVerificationMiddleware's
-    `not user.email` guard passes them straight through.
+    The single-use link an owner shares. Two ways to accept (ACCT-61):
+      * signed in      -> "Join with my account" adds a membership to the existing user;
+      * not signed in  -> choose a username and password (validated) to create an account,
+                          or sign in first (the page links to login with ?next=).
     """
 
     template_name = "accounts/accept_invitation.html"
 
+    def _invitation(self, token):
+        return get_object_or_404(Invitation.objects.select_related("organization", "role"), token=token)
+
     def get(self, request, token):
-        invitation = get_object_or_404(Invitation, token=token)
+        invitation = self._invitation(token)
         if not invitation.is_valid:
-            return render(
-                request,
-                self.template_name,
-                {"invitation": invitation, "expired": True},
-            )
-        form = AcceptInvitationForm(
-            initial={"username": invitation.phone_number}
-        )
-        return render(
-            request,
-            self.template_name,
-            {"invitation": invitation, "form": form},
-        )
+            return render(request, self.template_name, {"invitation": invitation, "expired": True})
+        context = {"invitation": invitation, "can_join_existing": request.user.is_authenticated}
+        if not request.user.is_authenticated:
+            context["form"] = AcceptInvitationForm(invitation=invitation)   # no username pre-fill
+        return render(request, self.template_name, context)
 
     def post(self, request, token):
-        form = AcceptInvitationForm(request.POST)
+        invitation = self._invitation(token)
+        if not invitation.is_valid:
+            return render(request, self.template_name, {"invitation": invitation, "expired": True})
 
-        # select_for_update + re-checking is_valid inside the
-        # transaction closes a race where two people (or two tabs)
-        # submit the same invitation link at once.
-        with transaction.atomic():
-            invitation = get_object_or_404(
-                Invitation.objects.select_for_update(), token=token
+        if request.user.is_authenticated:
+            return self._join_existing(request, invitation)
+
+        form = AcceptInvitationForm(request.POST, invitation=invitation)
+        if not form.is_valid():
+            return render(request, self.template_name, {"invitation": invitation, "form": form})
+        try:
+            user, _ = services.accept_invitation(
+                token, username=form.cleaned_data["username"], password=form.cleaned_data["password1"],
             )
-            if not invitation.is_valid:
-                return render(
-                    request,
-                    self.template_name,
-                    {"invitation": invitation, "expired": True},
-                )
-
-            if not form.is_valid():
-                return render(
-                    request,
-                    self.template_name,
-                    {"invitation": invitation, "form": form},
-                )
-
-            try:
-                with transaction.atomic():  # savepoint
-                    user = User.objects.create_user(
-                        username=form.cleaned_data["username"],
-                        email=invitation.email,
-                        password=form.cleaned_data["password1"],
-                    )
-                    # Keep email_normalized in sync so a later Google
-                    # sign-in matches this account cleanly.
-                    user.email_normalized = normalize_email(
-                        invitation.email or ""
-                    )
-                    user.save(update_fields=["email_normalized"])
-
-                    UserProfile.objects.create(
-                        user=user, first_name=invitation.full_name
-                    )
-                    if invitation.phone_number:
-                        PhoneNumber.objects.create(
-                            user=user,
-                            number=invitation.phone_number,
-                            is_primary=True,
-                        )
-                    Membership.objects.create(
-                        user=user,
-                        organization=invitation.organization,
-                        role=invitation.role,
-                        is_active=True,
-                    )
-                    invitation.status = "accepted"
-                    invitation.accepted_by = user
-                    invitation.accepted_at = timezone.now()
-                    invitation.save(
-                        update_fields=["status", "accepted_by", "accepted_at"]
-                    )
-            except IntegrityError:
-                form.add_error(
-                    "username",
-                    "That username was just taken - try another.",
-                )
-                return render(
-                    request,
-                    self.template_name,
-                    {"invitation": invitation, "form": form},
-                )
+        except services.InvitationError as error:
+            return render(request, self.template_name, {"invitation": invitation, "form": form, "error": str(error)})
+        except IntegrityError:
+            form.add_error("username", "That username was just taken. Try another.")
+            return render(request, self.template_name, {"invitation": invitation, "form": form})
 
         if user.email and not send_verification_email(user):
-            messages.warning(
-                request,
-                "We couldn't send a verification email right now — "
-                "you can resend it from Settings.",
-            )
-
-        login(request, user)
+            messages.warning(request, "We couldn't send a verification email right now. You can resend it from Settings.")
+        login(request, user, backend=BACKEND)
         messages.success(request, "Welcome! Your account is ready.")
+        return redirect("home")
+
+    def _join_existing(self, request, invitation):
+        try:
+            _, membership = services.accept_invitation(invitation.token, existing_user=request.user)
+        except services.InvitationError as error:
+            messages.error(request, str(error))
+            return redirect("home")
+        request.session["active_membership_id"] = membership.pk      # switch to the new business
+        messages.success(request, f"You joined {invitation.organization.name}.")
         return redirect("home")
