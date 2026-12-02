@@ -1,0 +1,488 @@
+Here is a complete, self-contained pure HTML file (dashboard-wireframe.html) with Bootstrap 5, Bootstrap Icons, HTMX, and your ChumaFlow teal/gold palette + dark mode.
+Because it is pure HTML without a server, it uses a tiny inline HTMX mock-interceptor (htmx:configRequest) so you can save it as an .html file, open it directly in Chrome/Edge, resize to mobile width, and test the live HTMX period filters, theme toggle, collapsible setup banner, and slide-over receipt drawer.
+html
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChumaFlow — Mobile-First HTMX Wireframe</title>
+
+  <!-- Google Fonts (Nunito + Open Sans) -->
+  <link href="https://googleapis.com" rel="stylesheet">
+  <!-- Bootstrap 5.3 + Bootstrap Icons -->
+  <link href="https://jsdelivr.net" rel="stylesheet">
+  <link href="https://jsdelivr.net" rel="stylesheet">
+
+  <style>
+    /* =====================================================================
+       ChumaFlow Brand Tokens & Theme Variables
+       ===================================================================== */
+    :root {
+      --cf-deep-teal:      #0A2F35;
+      --cf-deep-teal-2:    #11474D;
+      --cf-deep-teal-3:    #1E6A70;
+      --cf-flow-teal:      #12A5A0;
+      --cf-flow-teal-dark: #0E7C78;
+      --cf-flow-teal-soft: #D8F0EE;
+      --cf-gold:           #F5B82E;
+      --cf-gold-dark:      #D9A01F;
+      --cf-gold-soft:      #FFF3D1;
+      --cf-mist:           #EEF6F5;
+
+      --bg-body:           #F7FAFA;
+      --bg-surface:        #FFFFFF;
+      --bg-surface-alt:    var(--cf-mist);
+      --text-heading:      var(--cf-deep-teal);
+      --text-body:         #3F5A5D;
+      --text-muted:        #7C9B99;
+      --border-color:      #D6E5E3;
+      --shadow-color:      rgba(10, 47, 53, 0.08);
+    }
+
+    [data-theme="dark"] {
+      --bg-body:           #061A1E;
+      --bg-surface:        #0A2F35;
+      --bg-surface-alt:    #11474D;
+      --text-heading:      #EAF4F3;
+      --text-body:         #CFE3E1;
+      --text-muted:        #8CB0AE;
+      --border-color:      #1E6A70;
+      --shadow-color:      rgba(0, 0, 0, 0.45);
+    }
+
+    body {
+      font-family: "Open Sans", sans-serif;
+      background-color: var(--bg-body);
+      color: var(--text-body);
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    h1, h2, h3, h4, h5, h6, .logo-text {
+      font-family: "Nunito", sans-serif;
+      color: var(--text-heading);
+    }
+
+    /* Header & Desktop Sidebar */
+    .cf-header {
+      height: 60px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      z-index: 1030;
+    }
+
+    .cf-sidebar {
+      position: fixed;
+      top: 60px;
+      left: 0;
+      bottom: 0;
+      width: 260px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-color);
+      padding: 16px;
+      overflow-y: auto;
+      z-index: 1020;
+      transition: transform 0.25s ease;
+    }
+
+    .cf-main {
+      margin-top: 60px;
+      padding: 20px 24px;
+    }
+
+    @media (min-width: 992px) {
+      .cf-main { margin-left: 260px; }
+    }
+
+    @media (max-width: 991.98px) {
+      .cf-sidebar { transform: translateX(-100%); }
+      .cf-sidebar.show { transform: translateX(0); }
+      .cf-main { padding: 14px 14px 84px 14px; }
+    }
+
+    /* Sidebar Links */
+    .cf-nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      color: var(--text-heading);
+      text-decoration: none;
+      margin-bottom: 4px;
+    }
+    .cf-nav-link i { color: var(--cf-flow-teal); font-size: 1.1rem; }
+    .cf-nav-link:hover, .cf-nav-link.active {
+      background: var(--bg-surface-alt);
+      color: var(--cf-flow-teal);
+    }
+
+    /* Brand Buttons & Progress */
+    .btn-primary {
+      background-color: var(--cf-flow-teal);
+      border-color: var(--cf-flow-teal);
+      color: #fff;
+    }
+    .btn-primary:hover, .btn-primary:focus {
+      background-color: var(--cf-flow-teal-dark);
+      border-color: var(--cf-flow-teal-dark);
+    }
+    .btn-outline-primary {
+      color: var(--cf-flow-teal);
+      border-color: var(--cf-flow-teal);
+    }
+    .btn-outline-primary:hover {
+      background-color: var(--cf-flow-teal);
+      border-color: var(--cf-flow-teal);
+      color: #fff;
+    }
+
+    .progress {
+      height: 8px;
+      border-radius: 999px;
+      background-color: var(--bg-surface-alt);
+    }
+    .progress-bar {
+      background-color: var(--cf-flow-teal);
+      border-radius: 999px;
+    }
+
+    /* Cards */
+    .cf-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      box-shadow: 0 2px 12px -6px var(--shadow-color);
+    }
+
+    .cf-kpi-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.35rem;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 767.98px) {
+      .cf-kpi-card .card-body { padding: 12px; }
+      .cf-kpi-icon { width: 38px; height: 38px; font-size: 1.15rem; }
+      .cf-kpi-value { font-size: 1.15rem !important; }
+      input, select { font-size: 16px !important; } /* Prevents iOS zoom */
+    }
+
+    /* Responsive Table -> Mobile Card Stack */
+    .table { color: var(--text-body); --bs-table-bg: transparent; }
+    .table thead th {
+      background: var(--bg-surface-alt);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      border: 0;
+    }
+    .table tbody tr { cursor: pointer; transition: background 0.15s ease; }
+    .table tbody tr:hover { background: var(--bg-surface-alt); }
+
+    @media (max-width: 767.98px) {
+      .table-stack thead { display: none; }
+      .table-stack, .table-stack tbody, .table-stack tr, .table-stack td {
+        display: block;
+        width: 100%;
+      }
+      .table-stack tbody tr {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+      }
+      .table-stack tbody td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--border-color);
+        text-align: right;
+      }
+      .table-stack tbody td:last-child { border-bottom: 0; padding-bottom: 0; }
+      .table-stack tbody td:first-child { padding-top: 0; }
+      .table-stack tbody td::before {
+        content: attr(data-label);
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--text-muted);
+      }
+    }
+
+    /* Fixed 60px Mobile Bottom Navigation */
+    .cf-bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 60px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-color);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      z-index: 1030;
+      box-shadow: 0 -4px 16px -6px var(--shadow-color);
+    }
+    .cf-bottom-nav__item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-decoration: none;
+      background: transparent;
+      border: 0;
+    }
+    .cf-bottom-nav__item i { font-size: 1.25rem; line-height: 1; }
+    .cf-bottom-nav__item.active,
+    .cf-bottom-nav__item--primary { color: var(--cf-flow-teal); }
+
+    /* Offcanvas Theme Support */
+    .offcanvas {
+      background: var(--bg-surface);
+      color: var(--text-body);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =====================================================================
+       1. TOP HEADER BAR
+       ===================================================================== -->
+  <header class="cf-header fixed-top d-flex align-items-center justify-content-between px-3">
+    <div class="d-flex align-items-center gap-2">
+      <span class="d-inline-flex align-items-center justify-content-center rounded-3 text-white fw-bold"
+            style="width: 34px; height: 34px; background: var(--cf-flow-teal);">
+        <i class="bi bi-layers-fill"></i>
+      </span>
+      <span class="logo-text fs-5 fw-bold">ChumaFlow</span>
+    </div>
+
+    <!-- Desktop Search -->
+    <div class="d-none d-md-block flex-grow-1 mx-4" style="max-width: 420px;">
+      <div class="input-group input-group-sm">
+        <span class="input-group-text border-end-0" style="background: var(--bg-surface-alt); border-color: var(--border-color);">
+          <i class="bi bi-search text-muted"></i>
+        </span>
+        <input type="search" class="form-control border-start-0"
+               placeholder="Search products, customers, sales..."
+               style="background: var(--bg-surface-alt); border-color: var(--border-color); color: var(--text-heading);">
+      </div>
+    </div>
+
+    <!-- Header Utilities -->
+    <div class="d-flex align-items-center gap-2">
+      <!-- Theme Switcher -->
+      <button id="themeToggle" class="btn btn-sm rounded-circle" title="Toggle theme"
+              style="width: 36px; height: 36px; background: var(--bg-surface-alt); color: var(--text-heading);">
+        <i class="bi bi-moon-stars-fill" id="themeIcon"></i>
+      </button>
+
+      <!-- Real Alerts Bell -->
+      <div class="dropdown">
+        <button class="btn btn-sm rounded-circle position-relative" data-bs-toggle="dropdown"
+                style="width: 36px; height: 36px; background: var(--bg-surface-alt); color: var(--text-heading);">
+          <i class="bi bi-bell-fill"></i>
+          <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill"
+                style="background: var(--cf-gold); color: var(--cf-deep-teal); font-size: 0.65rem;">
+            2
+          </span>
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end shadow border-0 p-2" style="min-width: 260px; background: var(--bg-surface);">
+Use code with caution.
+• 
+Needs Attention (2)
+IN
+
+IZK Ndoka
+
+
+All Modules
+
+ Dashboard
+Modules
+ Sales
+ Inventory
+ Expenses
+ Customers
+ Suppliers
+Reports & System
+ Profit & Loss
+ Team & Roles
+ Security
+Dashboard
+Tap any period to test live HTMX swap
+Today
+
+
+7 Days
+
+
+This Month
+
+
+ Record Sale
+
+
+ Receive Stock
+
+Setup: 4 of 6 steps done
+
+Details 
+
+
+
+
+
+
+Continue
+Add your products
+Done
+
+
+Record an expense
+Open →
+
+
+
+
+Sales | Today
+
+
+
+
+MK 145,000
++12% vs yesterday
+
+
+Gross Profit
+
+
+
+
+MK 42,500
+29.3% margin
+
+
+Customers
+
+
+
+
+24
+3 with credit
+
+
+Alerts
+
+
+
+
+2
+1 low stock, 1 debt
+
+
+
+Recent Sales | Today
+Tap row for receipt
+
+Receipt #	Customer	Items	Total	Status
+#1042
+	Walk-in Customer	2x Cooking Oil 2L	MK 16,000	Paid
+#1041
+	Banda Trading	5x Brown Sugar 1kg	MK 18,000	Credit
+#1040
+	Mphatso Phiri	1x Maize Flour 10kg	MK 14,500	Paid
+
+
+Home
+
+
+
+Sale
+
+
+
+Stock
+
+
+
+More
+
+Sale Details
+
+
+
+Loading receipt...
+
+// 1. Dark / Light Theme Toggle
+const themeToggle = document.getElementById("themeToggle");
+const themeIcon = document.getElementById("themeIcon");
+themeToggle.addEventListener("click", () => {
+const root = document.documentElement;
+const isDark = root.getAttribute("data-theme") === "dark";
+root.setAttribute("data-theme", isDark ? "light" : "dark");
+themeIcon.className = isDark ? "bi bi-moon-stars-fill" : "bi bi-sun-fill text-warning";
+});
+// 2. Mobile "More" Drawer Toggle
+const sidebar = document.getElementById("cfSidebar");
+document.getElementById("mobileMenuBtn").addEventListener("click", () => sidebar.classList.add("show"));
+document.getElementById("closeSidebarBtn").addEventListener("click", () => sidebar.classList.remove("show"));
+// 3. Filter Button Active State
+document.querySelectorAll("#periodFilterGroup .btn").forEach(btn => {
+btn.addEventListener("click", () => {
+document.querySelectorAll("#periodFilterGroup .btn").forEach(b => {
+b.classList.remove("btn-primary");
+b.classList.add("btn-outline-primary");
+});
+btn.classList.remove("btn-outline-primary");
+btn.classList.add("btn-primary");
+});
+});
+// 4. Pure-HTML Mock Backend for HTMX Demo (Intercepts hx-get so it works offline!)
+const MOCK_DATA = {
+today: { label: "Today", sales: "MK 145,000", delta: "+12% vs yesterday", profit: "MK 42,500", margin: "29.3% margin" },
+week:  { label: "Last 7 Days", sales: "MK 980,000", delta: "+8% vs last week", profit: "MK 294,000", margin: "30.0% margin" },
+month: { label: "This Month", sales: "MK 4,120,000", delta: "+19% vs last month", profit: "MK 1,210,000", margin: "29.4% margin" }
+};
+const MOCK_SALES = {
+"1042": { id: "#1042", customer: "Walk-in Customer", status: "Paid (Cash)", items: "2x Cooking Oil 2L @ MK 8,000", total: "MK 16,000" },
+"1041": { id: "#1041", customer: "Banda Trading", status: "Credit (Due in 7 days)", items: "5x Brown Sugar 1kg @ MK 3,600", total: "MK 18,000" },
+"1040": { id: "#1040", customer: "Mphatso Phiri", status: "Paid (Airtel Money)", items: "1x Maize Flour 10kg @ MK 14,500", total: "MK 14,500" }
+};
+document.body.addEventListener("htmx:beforeRequest", (evt) => {
+const path = evt.detail.pathInfo.requestPath;
+evt.preventDefault(); // Prevent network call in standalone HTML file
+if (path.startsWith("/api/metrics")) {
+const period = new URL(path, window.location.origin).searchParams.get("period") || "today";
+const d = MOCK_DATA[period];
+const target = document.getElementById("dashboard-metrics");
+target.querySelector(".cf-kpi-value").textContent = d.sales;
+target.querySelectorAll(".cf-kpi-value")[1].textContent = d.profit;
+target.querySelector("small[style*='cf-flow-teal']").textContent = d.delta;
+target.querySelectorAll(".cf-kpi-card small")[1].textContent = d.margin;
+target.querySelector("h2 span").textContent = | ${d.label};
+}
+if (path.startsWith("/api/sale/")) {
+const id = path.split("/").pop();
+const s = MOCK_SALES[id];
+document.getElementById("drawer-content").innerHTML = <div class="p-3 rounded-3 mb-3" style="background: var(--bg-surface-alt);"> <div class="d-flex justify-content-between mb-1"> <span class="text-muted small">Receipt</span> <span class="fw-bold" style="color: var(--cf-flow-teal);">${s.id}</span> </div> <div class="d-flex justify-content-between mb-1"> <span class="text-muted small">Customer</span> <span class="fw-semibold">${s.customer}</span> </div> <div class="d-flex justify-content-between"> <span class="text-muted small">Payment</span> <span class="fw-semibold">${s.status}</span> </div> </div> <h6 class="fw-bold small text-uppercase text-muted mb-2">Line Items</h6> <div class="p-3 border rounded-3 mb-3 d-flex justify-content-between" style="border-color: var(--border-color) !important;"> <span>${s.items}</span> <span class="fw-bold">${s.total}</span> </div> <div class="d-grid gap-2"> <button class="btn btn-primary fw-semibold"><i class="bi bi-printer me-1"></i> Print Receipt</button> <button class="btn btn-outline-primary fw-semibold"><i class="bi bi-whatsapp me-1"></i> Share via WhatsApp</button> </div>;
+}
+});
+
+
+

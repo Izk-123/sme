@@ -1,124 +1,130 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Suppliers{% endblock %}
-{% block content %}
+{% block title %}Suppliers — ChumaFlow{% endblock %}
 
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
   <div>
-    <h2 class="mb-0 fw-bold">Suppliers</h2>
-    <small class="text-muted">
-      {{ paginator.count }} supplier{{ paginator.count|pluralize }}
-      {% if show_inactive %}(including inactive){% endif %}
-    </small>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Suppliers</h1>
+      <span class="cf-pill neutral">Payables & Intake • MWK</span>
+    </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Track supplier balances, incoming deliveries, and vendor payments.
+    </p>
   </div>
+
   <div class="d-flex gap-2">
-    <a href="{% url 'supplier_add' %}" class="btn btn-success btn-sm">
-      <i class="bi bi-plus-lg me-1"></i> Add Supplier
+    <a href="{% url 'supplier_payment_add' %}" class="btn-cf-outline">
+      <i class="bi bi-cash-coin"></i>
+      <span>+ Pay Supplier</span>
     </a>
-    <a href="{% url 'receive_stock' %}" class="btn btn-primary btn-sm">
-      <i class="bi bi-box-seam me-1"></i> Receive Stock
+    <a href="{% url 'supplier_add' %}" class="btn-cf-primary">
+      <i class="bi bi-truck"></i>
+      <span>+ Add Supplier</span>
     </a>
   </div>
 </div>
 
-<form method="get" class="card card-body mb-3 py-2">
-  <div class="row g-2 align-items-center">
-    <div class="col">
-      <input type="search" name="q" value="{{ search_query }}"
-             class="form-control form-control-sm"
-             placeholder="Search name, phone or email…">
+<!-- Summary Strip -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-6">
+    <div class="cf-kpi-box">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span class="small fw-semibold" style="color: var(--text-muted);">Total You Owe</span>
+        <span class="cf-kpi-icon coral"><i class="bi bi-exclamation-circle"></i></span>
+      </div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: #B91C1C;">
+        {% money total_payable %}
+      </div>
     </div>
-    <div class="col-auto">
-      <button type="submit" class="btn btn-outline-secondary btn-sm">
-        <i class="bi bi-search me-1"></i> Search
-      </button>
-    </div>
-    <div class="col-auto">
+  </div>
+
+  <div class="col-6 col-lg-6">
+    <div class="cf-kpi-box d-flex align-items-center justify-content-between">
+      <div>
+        <div class="small fw-semibold" style="color: var(--text-muted);">Suppliers Listed</div>
+        <div class="h5 fw-extrabold mb-0 tabular-nums mt-1" style="font-weight: 800;">{{ paginator.count }}</div>
+      </div>
       {% if show_inactive %}
-        <a href="?{% if search_query %}q={{ search_query }}{% endif %}"
-           class="btn btn-link btn-sm text-muted">Hide inactive</a>
+        <a href="?{% if search_query %}q={{ search_query|urlencode }}{% endif %}" class="btn-cf-outline btn-cf-sm">Active Only</a>
       {% else %}
-        <a href="?show=all{% if search_query %}&q={{ search_query }}{% endif %}"
-           class="btn btn-link btn-sm text-muted">Show inactive</a>
+        <a href="?show=all{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn-cf-outline btn-cf-sm">Show All</a>
       {% endif %}
     </div>
   </div>
-</form>
+</div>
 
-{% if suppliers %}
-  <div class="card">
-    <div class="card-body">
-      <table class="table table-hover table-stack">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Phone</th>
-            <th>Email</th>
-            <th>Outstanding Balance</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for supplier in suppliers %}
-            <tr>
-              <td class="fw-bold">
-                {{ supplier.name }}
-                {% if not supplier.is_active %}
-                  <span class="badge bg-secondary ms-1">Inactive</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if supplier.phone %}
-                  <a href="tel:{{ supplier.phone }}">{{ supplier.phone }}</a>
-                {% else %}—{% endif %}
-              </td>
-              <td>
-                {% if supplier.email %}
-                  <a href="mailto:{{ supplier.email }}" class="text-break">{{ supplier.email }}</a>
-                {% else %}—{% endif %}
-              </td>
-              <td class="fw-bold {% if supplier.outstanding_balance > 0 %}text-danger{% else %}text-success{% endif %}">
-                {% money supplier.outstanding_balance %}
-              </td>
-              <td>
-                <a href="{% url 'supplier_detail' supplier.pk %}"
-                   class="btn btn-outline-secondary btn-sm">
-                  <i class="bi bi-eye me-1"></i>View
+<!-- Search -->
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+    {% if show_inactive %}<input type="hidden" name="show" value="all">{% endif %}
+    <div class="cf-search-wrap">
+      <i class="bi bi-search"></i>
+      <input type="search" name="q" class="cf-search-input" value="{{ search_query }}" placeholder="Search supplier name, phone, or email…">
+    </div>
+    <button type="submit" class="btn-cf-primary">Search</button>
+    {% if search_query %}
+      <a href="{% url 'supplier_list' %}{% if show_inactive %}?show=all{% endif %}" class="btn-cf-outline">Clear</a>
+    {% endif %}
+  </form>
+</div>
+
+<!-- Suppliers Table -->
+<div class="cf-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>Supplier</th>
+          <th>Contact</th>
+          <th>Status</th>
+          <th class="text-end">Balance</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for sup in suppliers %}
+          <tr class="clickable-row" onclick="window.location='{% url 'supplier_detail' sup.pk %}'">
+            <td data-label="Supplier" class="fw-bold" style="color: var(--text-heading);">{{ sup.name }}</td>
+            <td data-label="Contact" class="small text-muted tabular-nums">
+              {{ sup.phone|default:sup.email|default:"—" }}
+            </td>
+            <td data-label="Status">
+              {% if sup.is_active %}
+                <span class="cf-pill paid">Active</span>
+              {% else %}
+                <span class="cf-pill neutral">Inactive</span>
+              {% endif %}
+            </td>
+            <td data-label="Balance" class="text-end fw-bold tabular-nums">
+              {% if sup.outstanding_balance > 0 %}
+                <span class="cf-pill out-of-stock">Owe {% money sup.outstanding_balance %}</span>
+              {% elif sup.outstanding_balance < 0 %}
+                <span class="cf-pill paid">Credit {% money sup.outstanding_balance %}</span>
+              {% else %}
+                <span class="text-muted">{% money 0 %}</span>
+              {% endif %}
+            </td>
+            <td data-label="Actions" class="text-end" onclick="event.stopPropagation();">
+              <div class="d-inline-flex gap-1">
+                <a href="{% url 'receive_stock' %}?supplier={{ sup.pk }}" class="btn-cf-outline btn-cf-sm" title="Receive Stock">
+                  <i class="bi bi-box-arrow-in-down"></i>
                 </a>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+                <a href="{% url 'supplier_payment_add' %}?supplier={{ sup.pk }}" class="btn-cf-outline btn-cf-sm" title="Pay Supplier">
+                  <i class="bi bi-cash"></i>
+                </a>
+                <a href="{% url 'supplier_detail' sup.pk %}" class="btn-cf-outline btn-cf-sm">Open</a>
+              </div>
+            </td>
+          </tr>
+        {% empty %}
+          <tr>
+            <td colspan="5" class="text-center py-5 text-muted">No suppliers found.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
-{% else %}
-  {% url 'supplier_add' as add_url %}
-  <div class="card">
-    <div class="card-body">
-      {% include "components/_empty_state.html" with icon="bi-truck" title="No suppliers yet" message="Add suppliers so you can track who you buy from and what you owe them." action_url=add_url action_label="Add your first supplier" %}
-    </div>
-  </div>
-{% endif %}
-
-{% if is_paginated %}
-  <nav aria-label="Supplier pagination" class="mt-4">
-    <ul class="pagination justify-content-center">
-      {% if page_obj.has_previous %}
-        <li class="page-item">
-          <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if search_query %}&q={{ search_query }}{% endif %}{% if show_inactive %}&show=all{% endif %}">&laquo;</a>
-        </li>
-      {% endif %}
-      <li class="page-item active">
-        <span class="page-link">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
-      </li>
-      {% if page_obj.has_next %}
-        <li class="page-item">
-          <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if search_query %}&q={{ search_query }}{% endif %}{% if show_inactive %}&show=all{% endif %}">&raquo;</a>
-        </li>
-      {% endif %}
-    </ul>
-  </nav>
-{% endif %}
-
+</div>
 {% endblock %}
