@@ -1,25 +1,25 @@
 """
 Forms for the customers app.
 
-Both forms depend on BootstrapFormMixin (core/forms.py) for widget CSS.
-Neither exposes `organization` as a field — it's injected by the view from
-request.organization, never round-tripped through HTML.
+Neither form exposes `organization`: the view injects it, it is never
+round-tripped through HTML. Both rely on BootstrapFormMixin for styling.
 """
 from decimal import Decimal
 
 from django import forms
+from django.db.models import Q
 
 from core.forms import BootstrapFormMixin
+
 from .models import Customer, Payment
 
 
 class CustomerForm(BootstrapFormMixin, forms.ModelForm):
     """
-    Create or edit a customer.
+    Create OR edit a customer (CRD-01, CRD-04).
 
-    `opening_balance` (not `outstanding_balance`) is the editable field.
-    outstanding_balance is derived from it plus sales minus payments and
-    is recalculated in the view after save.
+    `opening_balance` is the editable figure. `outstanding_balance` is
+    derived and refreshed by the view after saving.
     """
 
     opening_balance = forms.DecimalField(
@@ -39,29 +39,39 @@ class CustomerForm(BootstrapFormMixin, forms.ModelForm):
         self.organization = kwargs.pop("organization", None)
         super().__init__(*args, **kwargs)
 
-        # Fresh customer defaults to 0 owed. On an edit form the existing
-        # value is on the instance, so we must not overwrite it.
-        if not self.instance.pk:
-            self.fields["opening_balance"].initial = 0
+    def clean_name(self):
+        name = " ".join(self.cleaned_data["name"].split())
+        if not name:
+            raise forms.ValidationError("Name is required.")
+
+        # Same-business duplicate check, case-insensitive. Includes inactive
+        # customers: reactivate the old record instead of making a twin.
+        qs = Customer.objects.filter(organization=self.organization, name__iexact=name)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(
+                "You already have a customer with this name. "
+                "Add the town or a number to tell them apart."
+            )
+        return name
 
     def clean_opening_balance(self):
-        # An empty box would otherwise arrive as None and blow up on save
-        # against the non-nullable column. Treat it as 0.
+        # An empty box arrives as None; the column is NOT NULL.
         return self.cleaned_data.get("opening_balance") or Decimal("0")
 
 
 class PaymentForm(BootstrapFormMixin, forms.ModelForm):
     """
-    Record a payment received from a customer.
+    Record a repayment received from a customer.
 
-    The customer dropdown is scoped to the current organization AND to
-    active customers only — a deactivated customer shouldn't be able to
-    receive new payments.
+    The customer list is limited to this business. It shows active
+    customers PLUS any customer who still owes money, so deactivating a
+    debtor can never make it impossible to collect from them.
     """
 
     amount = forms.DecimalField(
-        max_digits=12, decimal_places=2,
-        min_value=Decimal("0.01"),
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01"),
     )
 
     class Meta:
@@ -75,6 +85,7 @@ class PaymentForm(BootstrapFormMixin, forms.ModelForm):
         if self.organization is not None:
             self.fields["customer"].queryset = (
                 Customer.objects
-                .filter(organization=self.organization, is_active=True)
+                .filter(organization=self.organization)
+                .filter(Q(is_active=True) | Q(outstanding_balance__gt=0))
                 .order_by("name")
             )

@@ -1,32 +1,26 @@
 """
-Customer and payment views.
+Customer and repayment views.
 
-Access control is layered:
-    CustomerMixin
-      ├── LoginRequiredMixin
-      ├── RoleRequiredMixin       — owner / accountant only
-      └── OrganizationMixin
+Access:
+    CustomerMixin = login + role (owner, accountant) + organization.
+    Write views add SubscriptionWriteRequiredMixin.
+    Cashiers may ADD a customer (so a credit sale can be recorded at the
+    counter) but cannot see balances, edit, or record repayments.
 
-Write views add SubscriptionWriteRequiredMixin.
-
-Payment safety
---------------
-PaymentCreateView runs inside one transaction, locks the customer
-row with select_for_update(), rejects overpayments, recalculates the
-balance with update_balance(), and FIFO-allocates the payment across
-the customer's open sales (for the ageing report).
-
-Deactivation
-------------
-Customer uses is_active rather than deletion.
+Repayment safety:
+    PaymentCreateView runs in one transaction, locks the customer, rejects
+    overpayment, saves the payment, then calls refresh_customer() which
+    rebuilds the allocations and recomputes the balance. Balances are never
+    adjusted with += / -= (SDD §4.3).
 """
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.views import View
-from django.views.generic import CreateView, DetailView, ListView
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from core.permissions import (
     OrganizationMixin,
@@ -36,7 +30,7 @@ from core.permissions import (
 
 from .forms import CustomerForm, PaymentForm
 from .models import Customer, Payment
-from .services import allocate_payment
+from .services import open_items, refresh_customer
 
 
 class CustomerMixin(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin):
@@ -60,17 +54,30 @@ class CustomerListView(CustomerMixin, ListView):
     paginate_by = 20
 
     def get_queryset(self):
-        qs = Customer.objects.filter(organization=self.get_organization())
+        qs = super().get_queryset()
+
+        # Inactive hidden by default; ?show=all reveals them.
         if self.request.GET.get("show") != "all":
             qs = qs.filter(is_active=True)
-        return qs.order_by("name")
+
+        q = (self.request.GET.get("q") or "").strip()
+        if q:
+            qs = qs.filter(Q(name__icontains=q) | Q(phone__icontains=q))
+        return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        org = self.get_organization()
         context["showing_all"] = self.request.GET.get("show") == "all"
+        context["search_query"] = (self.request.GET.get("q") or "").strip()
         context["inactive_count"] = Customer.objects.filter(
-            organization=self.get_organization(), is_active=False
+            organization=org, is_active=False,
         ).count()
+        # Total owed across the customers in this (unpaginated) result.
+        context["total_owed"] = (
+            self.object_list.filter(outstanding_balance__gt=0)
+            .aggregate(t=Sum("outstanding_balance"))["t"] or 0
+        )
         return context
 
 
@@ -88,17 +95,27 @@ class CustomerDetailView(CustomerMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         org = self.get_organization()
-        context["sales"] = (
-            self.object.sales.filter(organization=org).order_by("-created_at")
-        )
-        context["payments"] = (
-            self.object.payments.filter(organization=org).order_by("-created_at")
+        customer = self.object
+
+        context["sales"] = customer.sales.filter(organization=org).order_by("-created_at")
+        context["payments"] = customer.payments.filter(organization=org).order_by("-created_at")
+
+        # What is still owed, after repayments are applied oldest-first.
+        # open_sales is a list of (sale, open_amount) tuples:
+        #   {% for sale, amount in open_sales %} ... {% endfor %}
+        items = open_items(customer)
+        context["opening_open"] = items.opening_open
+        context["open_sales"] = items.sales
+
+        # Self-check: warn if the cached balance disagrees with history.
+        context["balance_mismatch"] = (
+            customer.calculate_balance() != customer.outstanding_balance
         )
         return context
 
 
 # ---------------------------------------------------------------------------
-# Create
+# Create / edit / deactivate
 # ---------------------------------------------------------------------------
 
 class CustomerCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateView):
@@ -106,43 +123,76 @@ class CustomerCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateVi
     form_class = CustomerForm
     template_name = "customers/customer_form.html"
     success_url = reverse_lazy("customer_list")
+    # Cashiers can add customers at the counter (credit sales need one).
+    allowed_roles = ["owner", "accountant", "cashier"]
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["organization"] = self.get_organization()
         return kwargs
 
+    @transaction.atomic
     def form_valid(self, form):
         form.instance.organization = self.get_organization()
         response = super().form_valid(form)
-        self.object.update_balance()
+        refresh_customer(self.object)  # applies the opening balance
         messages.success(self.request, f"Customer “{self.object.name}” added.")
         return response
 
 
-# ---------------------------------------------------------------------------
-# Toggle active
-# ---------------------------------------------------------------------------
+class CustomerUpdateView(CustomerMixin, SubscriptionWriteRequiredMixin, UpdateView):
+    """CRD-04: edit a customer. Inactive customers stay editable (that is how you reactivate)."""
+
+    model = Customer
+    form_class = CustomerForm
+    template_name = "customers/customer_form.html"
+
+    def get_queryset(self):
+        return Customer.objects.filter(organization=self.get_organization())
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["organization"] = self.get_organization()
+        return kwargs
+
+    def get_success_url(self):
+        return reverse("customer_detail", args=[self.object.pk])
+
+    @transaction.atomic
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        # A changed opening balance must flow into the balance and the allocations.
+        refresh_customer(self.object)
+        messages.success(self.request, f"Customer “{self.object.name}” updated.")
+        return response
+
 
 class CustomerToggleActiveView(CustomerMixin, SubscriptionWriteRequiredMixin, View):
+    """Deactivate / reactivate. Never deletes (CRD-04)."""
+
     def post(self, request, pk):
         customer = get_object_or_404(
-            Customer, pk=pk, organization=self.get_organization()
+            Customer, pk=pk, organization=self.get_organization(),
         )
         customer.is_active = not customer.is_active
         customer.save(update_fields=["is_active"])
+
         if customer.is_active:
             messages.success(request, f"“{customer.name}” reactivated.")
-        else:
-            messages.success(
+        elif customer.outstanding_balance > 0:
+            messages.warning(
                 request,
-                f"“{customer.name}” deactivated. Their history is kept.",
+                f"“{customer.name}” deactivated, but still owes "
+                f"MK{customer.outstanding_balance:,.2f}. You can still record "
+                f"their repayments.",
             )
+        else:
+            messages.success(request, f"“{customer.name}” deactivated. Their history is kept.")
         return redirect("customer_detail", pk=customer.pk)
 
 
 # ---------------------------------------------------------------------------
-# Payments
+# Repayments
 # ---------------------------------------------------------------------------
 
 class PaymentCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateView):
@@ -158,11 +208,10 @@ class PaymentCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateVie
     def get_initial(self):
         initial = super().get_initial()
         customer_id = self.request.GET.get("customer")
-        if customer_id and customer_id.isdigit():
-            if Customer.objects.filter(
-                pk=customer_id, organization=self.get_organization(),
-            ).exists():
-                initial["customer"] = customer_id
+        if customer_id and customer_id.isdigit() and Customer.objects.filter(
+            pk=customer_id, organization=self.get_organization(),
+        ).exists():
+            initial["customer"] = customer_id
         return initial
 
     def get_success_url(self):
@@ -172,6 +221,8 @@ class PaymentCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateVie
     def form_valid(self, form):
         org = self.get_organization()
 
+        # Lock first, then judge the balance, so two simultaneous
+        # repayments cannot both pass the overpayment check.
         customer = Customer.objects.select_for_update().get(
             pk=form.cleaned_data["customer"].pk, organization=org,
         )
@@ -185,14 +236,12 @@ class PaymentCreateView(CustomerMixin, SubscriptionWriteRequiredMixin, CreateVie
 
         form.instance.organization = org
         form.instance.created_by = self.request.user
+        # We refresh explicitly below (loudly), so tell the signal to skip.
+        form.instance._skip_signal_refresh = True
         response = super().form_valid(form)
 
-        # FIFO allocation for the ageing report. Idempotent — safe even
-        # though the post_save signal may also call it.
-        allocate_payment(self.object)
-
-        # Recalculate from source, not -= amount.
-        customer.update_balance()
+        # Rebuild allocations and recompute the balance from source.
+        refresh_customer(customer)
 
         messages.success(
             self.request,

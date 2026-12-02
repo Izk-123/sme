@@ -1,62 +1,70 @@
+# config/urls.py
 """
-Root URL configuration for the SME Business OS project.
+Root URL configuration for ChumaFlow.
 
-This module routes incoming HTTP requests to the appropriate app.
-Media files are served during development.
+Path-priority rules:
 
-Two URL namespaces share the /accounts/ prefix and that's deliberate:
-  * /accounts/google/…   →  django-allauth (the OAuth dance)
-  * /accounts/signup/…   →  our own signup flow, via accounts.urls
-Allauth only claims what it needs under its own subpath; the rest of
-/accounts/ belongs to us.
+  1. Admin first, so /admin/ never falls through to a catch-all.
+  2. Allauth's own /login/ and /signup/ paths are *redirected* to
+     ours BEFORE the allauth include. Without this, /accounts/login/
+     and /accounts/signup/ are served by allauth's stock forms, which
+     bypass our SignupForm (no phone, no business type) and our
+     BusinessLoginView (no case-insensitive lookup, no message
+     split).
+  3. Allauth is included for the Google OAuth handshake only. Its
+     own signup view is closed at the adapter layer
+     (accounts.adapters.ChumaFlowAccountAdapter). The Google signup
+     path is opened at the social adapter layer
+     (accounts.adapters.ChumaFlowSocialAdapter).
+
+Media files are served by Django only in development; in production
+they are served by nginx.
 """
 
-from django.contrib import admin
-from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.contrib import admin
+from django.urls import include, path
+from django.views.generic import RedirectView
 
 urlpatterns = [
     # ===== Django Admin =====
-    path('admin/', admin.site.urls),
+    path("admin/", admin.site.urls),
 
-    # ===== django-allauth =====
-    # Provides:
-    #   /accounts/google/login/          → starts the OAuth dance
-    #   /accounts/google/login/callback/ → Google redirects here
-    #   /accounts/3rdparty/…             → provider error pages
-    #   /accounts/social/signup/         → only reached if AUTO_SIGNUP
-    #                                       is False; we have it True
-    # Everything under /accounts/ that allauth doesn't define falls
-    # through to our own accounts app below.
-    path('accounts/', include('allauth.urls')),
+    # ===== Redirect allauth's stock auth pages to ours =====
+    # These MUST come before the allauth include. query_string=True
+    # preserves ?next=... across the redirect so login returns the
+    # user where they started.
+    path(
+        "accounts/login/",
+        RedirectView.as_view(pattern_name="login", query_string=True),
+        name="allauth_login_redirect",
+    ),
+    path(
+        "accounts/signup/",
+        RedirectView.as_view(pattern_name="signup"),
+        name="allauth_signup_redirect",
+    ),
 
-    # ===== Custom Apps =====
-    # Accounts (Authentication, Profile, Team, Settings)
-    path('', include('accounts.urls')),
+    # ===== django-allauth (OAuth only) =====
+    # Provides /accounts/google/login/, /accounts/google/login/callback/,
+    # /accounts/3rdparty/, and the internal /accounts/social/* helpers.
+    # Its own login/signup are shadowed above.
+    path("accounts/", include("allauth.urls")),
 
-    # Core (Dashboard, Onboarding, Action Menus)
-    path('', include('core.urls')),
+    # ===== Custom apps =====
+    path("", include("accounts.urls")),   # auth, profile, team, invite, verify
+    path("", include("core.urls")),       # dashboard, onboarding, landing
 
-    # Sales & Inventory
-    path('sales/', include('sales.urls')),
-
-    # Expenses
-    path('expenses/', include('expenses.urls')),
-
-    # Reports (Business Intelligence)
-    path('reports/', include('reports.urls')),
-
-    # Suppliers
-    path('suppliers/', include('suppliers.urls')),
-
-    # Customers
-    path('customers/', include('customers.urls')),
-
-    path('subscriptions/', include('subscriptions.urls')),
-    path('payments/', include('payments.urls')),
+    path("sales/", include("sales.urls")),
+    path("expenses/", include("expenses.urls")),
+    path("reports/", include("reports.urls")),
+    path("suppliers/", include("suppliers.urls")),
+    path("customers/", include("customers.urls")),
+    path("subscriptions/", include("subscriptions.urls")),
+    path("payments/", include("payments.urls")),
 ]
 
-# ===== Media Files (Development only) =====
+# ===== Media (development only) =====
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

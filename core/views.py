@@ -1,352 +1,322 @@
-# core/views.py
 """
-Dashboard, action menus, and the onboarding wizard.
+Core views: dashboard, menus, first-login guidance, onboarding wizard, activity
+log, notification settings and the public landing page.
 
-The two most delicate pieces here are:
-
-  * DashboardView — role-gated links, KPI aggregation, trend data.
-    Nothing surprising structurally, but easy to N+1 or to leave a
-    query unbounded once the org has real data. Read the comments on
-    the individual queries if you touch them.
-
-  * OnboardingStepView — advances the owner through the wizard and,
-    on the final step, flips Organization.onboarding_completed so
-    nothing sends them back here. That flag is read by three separate
-    places (this view, OnboardingWizardView, and
-    accounts.views.PostLoginRouterView) and they must all agree about
-    what "finished" means — hence the dedicated field instead of
-    inferring completion from enabled_modules.
-
-First-login guidance is the other major concern:
-
-  * Welcome modal (3 slides, shown once at first login, dismissible).
-
-  * "Get started" checklist on the dashboard that ticks itself off
-    from real business data (products, costs, sales, customers,
-    expenses, staff). Built by core.getting_started.build_checklist.
-
-  * GetStartedActionView handles all three actions the user can take
-    on this guidance: mark the tour seen, dismiss the checklist, or
-    restart both from the header's "Show welcome guide" menu item.
-
-The design (per the product spec) is deliberately NOT a spotlight
-tour: on a small phone the sidebar collapses and highlighted buttons
-end up off-screen. A checklist with big buttons that open the right
-page works on any screen and teaches by doing.
+Design notes
+------------
+- One source of truth for money: KPIs delegate to reports.finance.
+- One source of truth for access: core.permissions. Navigation links and the
+  financial cards are derived from the permission map, never from role lists.
+- Onboarding is owner-only (org.configure), validates the step, redirects after
+  every POST (post/redirect/get), and checks plan limits before inviting staff.
 """
+import re
+from datetime import datetime, timedelta
 
-from datetime import timedelta
-
+from django.conf import settings as dj_settings
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
 from django.db.models import F, Q, Sum
+from django.db.models.functions import TruncDate
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from django.views.generic import TemplateView, View
+from django.views.generic import ListView, TemplateView, UpdateView, View
 
-from accounts.models import UserPreference
-from core.permissions import SubscriptionWriteRequiredMixin
+from accounts.models import Invitation, Role, UserPreference
 from customers.models import Customer
-from expenses.models import Expense
 from organizations.models import Organization
+from reports import finance
 from sales.models import Product, Sale, SaleItem
 from subscriptions.models import SubscriptionPlan
+from subscriptions.services import check_limit
 
+from .forms import NotificationSettingsForm
 from .getting_started import build_checklist
+from .models import AuditAction, AuditLog, NotificationSetting
+from .permissions import (
+    OrganizationMixin,
+    Perm,
+    PermissionRequiredMixin,
+    request_permissions,
+)
+
+User = get_user_model()
 
 
 # =============================================================================
-# Helpers
+# Constants & helpers
 # =============================================================================
 
-def _month_sequence(end_date, months_back):
+# (url name, label, permission). The dashboard shows an item only if the user's
+# role holds the permission, so adding a role or permission never touches this list.
+NAV_ITEMS = [
+    ("record_sale", "Record Sale", Perm.SALES_RECORD),
+    ("receive_stock", "Receive Stock", Perm.INVENTORY_RECEIVE),
+    ("stock_adjustment_create", "Adjust Stock", Perm.INVENTORY_ADJUST),
+    ("stock_valuation", "Stock Valuation", Perm.INVENTORY_VIEW),
+    ("product_import", "Import Products", Perm.INVENTORY_IMPORT),
+    ("product_export", "Export Products", Perm.INVENTORY_EXPORT),
+    ("expense_list", "Expenses", Perm.EXPENSES_VIEW),
+    ("profit_loss", "Profit & Loss", Perm.REPORTS_VIEW),
+    ("sales_report", "Sales Report", Perm.REPORTS_VIEW),
+    ("expense_trends", "Expense Trends", Perm.REPORTS_VIEW),
+    ("report_debt_ageing", "Who Owes Me", Perm.REPORTS_VIEW),
+    ("supplier_list", "Suppliers", Perm.SUPPLIERS_VIEW),
+    ("customer_list", "Customers", Perm.CUSTOMERS_VIEW),
+    ("customer_add", "Add Customer", Perm.CUSTOMERS_ADD),
+    ("team_list", "Manage Team", Perm.TEAM_MANAGE),
+    ("subscription_detail", "Subscription", Perm.BILLING_MANAGE),
+    ("audit_log", "Activity Log", Perm.AUDIT_VIEW),
+]
+
+LANDING_STATS_CACHE_KEY = "landing_stats"
+LANDING_STATS_TIMEOUT = 600  # 10 minutes
+MAX_ONBOARDING_STEP = 6
+MODULE_SLUG = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
+MAX_MODULES = 30
+
+
+def links_for(permissions) -> list[tuple[str, str]]:
+    """Navigation links (url name, label) the given permissions allow."""
+    return [(name, label) for name, label, perm in NAV_ITEMS if perm in permissions]
+
+
+def _get_role_slug(membership) -> str | None:
+    if membership and membership.role_id:
+        return membership.role.slug
+    return None
+
+
+def _parse_date(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_phone(raw: str) -> str:
+    """Trim to the column size and normalise like Organization.clean() does."""
+    raw = (raw or "").strip()[:20]
+    if not raw:
+        return ""
+    try:
+        from accounts.verification import normalize_malawi_phone
+    except ImportError:
+        return raw
+    return normalize_malawi_phone(raw) or raw
+
+
+def _build_sales_trend(org, end_date, days: int = 7) -> list[float]:
+    """Daily sales totals for the last `days` days ending on `end_date`, as floats (one query)."""
+    start = end_date - timedelta(days=days - 1)
+    rows = (
+        Sale.objects
+        .filter(organization=org, created_at__date__range=(start, end_date))
+        .annotate(day=TruncDate("created_at"))     # local day (Africa/Blantyre)
+        .values("day")
+        .annotate(day_total=Sum("total"))          # not "total": that would clash with the field
+        .order_by()
+    )
+    by_day = {r["day"]: r["day_total"] for r in rows}
+    return [float(by_day.get(start + timedelta(days=i)) or 0) for i in range(days)]
+
+
+def _build_stock_health(org, limit: int = 5) -> tuple[list[dict], int]:
     """
-    Real calendar-month arithmetic instead of `today - timedelta(days=i*30)`,
-    which drifts against actual month boundaries (30 != 1 calendar month)
-    and gets worse the further back you go. Returns [(year, month), ...]
-    oldest-first, `months_back` months before end_date through end_date.
+    Build dynamic stock health items for the dashboard card.
+
+    Uses `low_stock_threshold` as the reference baseline (treating 2.5x the
+    threshold as a full 100% shelf bar) and classifies each product as
+    `low`, `medium`, or `healthy`.
     """
-    sequence = []
-    year, month = end_date.year, end_date.month
-    for i in range(months_back, -1, -1):
-        m = month - i
-        y = year
-        while m <= 0:
-            m += 12
-            y -= 1
-        sequence.append((y, m))
-    return sequence
+    products = (
+        Product.objects
+        .filter(organization=org)
+        .exclude(product_type="service")
+        .select_related("unit")
+        .order_by("stock_quantity", "name")[:limit]
+    )
+
+    items: list[dict] = []
+    percentages: list[int] = []
+
+    for product in products:
+        qty = max(int(product.stock_quantity or 0), 0)
+        threshold = max(int(product.low_stock_threshold or 0), 1)
+        full_shelf_qty = threshold * 2.5
+        pct = round(min(100, max(0, (qty / full_shelf_qty) * 100)))
+
+        if qty <= (product.low_stock_threshold or 0):
+            state = "low"
+        elif pct < 55:
+            state = "medium"
+        else:
+            state = "healthy"
+
+        unit_label = product.unit.symbol if product.unit else "units"
+        items.append({
+            "id": product.pk,
+            "name": product.name,
+            "qty": qty,
+            "unit": unit_label,
+            "pct": pct,
+            "state": state,
+        })
+        percentages.append(pct)
+
+    avg_pct = round(sum(percentages) / len(percentages)) if percentages else 100
+    return items, avg_pct
 
 
 # =============================================================================
-# Dashboard
+# Dashboard & live KPIs
 # =============================================================================
 
 class DashboardView(LoginRequiredMixin, TemplateView):
+    """Main overview for the user's active business."""
+
     template_name = "core/dashboard.html"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        org = self.request.organization
-        membership = self.request.membership
-        role = membership.role.slug if membership and membership.role_id else None
-        today = timezone.localdate()
-        yesterday = today - timedelta(days=1)
+        request = self.request
+        org = request.organization
+        role = _get_role_slug(request.membership)
+        perms = request_permissions(request)
+        show_financials = Perm.FINANCE_VIEW in perms
 
-        # ---------- ROLE LINKS ----------
-        ROLE_LINKS = {
-            "owner": [
-                ("record_sale", "Record Sale"),
-                ("receive_stock", "Receive Stock"),
-                ("stock_valuation", "Stock Valuation"),
-                ("expense_list", "Expenses"),
-                ("profit_loss", "Profit & Loss"),
-                ("sales_report", "Sales Report"),
-                ("expense_trends", "Expense Trends"),
-                ("team_list", "Manage Team"),
-                ("supplier_list", "Suppliers"),
-                ("customer_list", "Customers"),
-            ],
-            "cashier": [("record_sale", "Record Sale")],
-            "stock_clerk": [
-                ("receive_stock", "Receive Stock"),
-                ("stock_valuation", "Stock Valuation"),
-            ],
-            "accountant": [
-                ("stock_valuation", "Stock Valuation"),
-                ("expense_list", "Expenses"),
-                ("profit_loss", "Profit & Loss"),
-                ("sales_report", "Sales Report"),
-                ("expense_trends", "Expense Trends"),
-                ("supplier_list", "Suppliers"),
-                ("customer_list", "Customers"),
-            ],
-        }
-
-        # Early return for users with no organization (e.g. a superuser
-        # without a Membership yet). Nothing below this depends on the org
-        # being present, so the guard must sit *before* any org-scoped query.
-        #
-        # show_welcome is explicitly False here: the welcome modal's
-        # content (esp. slide 2, which talks about owner/cashier roles
-        # and inventory) is meaningless without an organization, and
-        # showing it would burn tour_seen before the user has a
-        # business to be welcomed into.
+        # Superusers / accounts without a business: clean view, no onboarding flags burned.
         if not org:
             context.update({
-                "links": ROLE_LINKS.get(role, []),
+                "links": links_for(perms),
                 "role": role,
                 "products_missing_cost": 0,
+                "show_financials": False,
                 "show_welcome": False,
+                "stock_health": [],
+                "avg_stock_health": 100,
             })
             return context
 
-        # ---------- KPIs ----------
-        today_sales = Sale.objects.filter(
-            organization=org, created_at__date=today
-        ).aggregate(total=Sum('total'))['total'] or 0
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
 
-        yesterday_sales = Sale.objects.filter(
-            organization=org, created_at__date=yesterday
-        ).aggregate(total=Sum('total'))['total'] or 0
+        today_figures = finance.period_figures(org, today, today)
+        # Yesterday does not change during the day: cache it for 5 minutes.
+        yesterday_figures = cache.get_or_set(
+            f"dash:yday:{org.pk}:{yesterday}",
+            lambda: finance.period_figures(org, yesterday, yesterday),
+            300,
+        )
+        today_sales = today_figures["revenue"]
+        sales_change = finance.pct_change(today_sales, yesterday_figures["revenue"])
 
-        if yesterday_sales:
-            sales_change = ((today_sales - yesterday_sales) / yesterday_sales) * 100
-        else:
-            sales_change = 0
-
-        sales_progress = 0
-        if yesterday_sales > 0:
-            sales_progress = min((today_sales / yesterday_sales) * 50, 100)
-
-        today_expenses = Expense.objects.filter(
-            organization=org, date=today
-        ).aggregate(total=Sum('amount'))['total'] or 0
-
-        gross_profit = today_sales - today_expenses
-
-        stock_value = Product.objects.filter(
-            organization=org
-        ).aggregate(total=Sum(F('price') * F('stock_quantity')))['total'] or 0
-
-        # ---------- PRODUCTS MISSING A COST PRICE ----------
-        # Feeds the dashboard warning banner. A product with cost_price=None
-        # or 0 makes gross-profit figures wrong until it's filled in.
-        products_missing_cost = Product.objects.filter(
-            organization=org
-        ).filter(
-            Q(cost_price__isnull=True) | Q(cost_price=0)
-        ).count()
-
+        products_missing_cost = (
+            Product.objects.filter(organization=org)
+            .exclude(product_type="service")
+            .filter(Q(cost_price__isnull=True) | Q(cost_price=0))
+            .count()
+        )
         customer_count = Customer.objects.filter(organization=org).count()
 
-        # ---------- SALES TREND (last 7 days) ----------
-        sales_trend = []
-        for i in range(6, -1, -1):
-            day = today - timedelta(days=i)
-            total = Sale.objects.filter(
-                organization=org, created_at__date=day
-            ).aggregate(total=Sum('total'))['total'] or 0
-            sales_trend.append(total)
-
-        max_trend = max(sales_trend) if sales_trend else 1
-        trend_points = []
-        for i, val in enumerate(sales_trend):
-            x = (i / 6) * 300
-            y = 100 - (val / max_trend * 100) if max_trend else 100
-            trend_points.append(f"{x},{y}")
-        trend_polyline = " ".join(trend_points)
-
-        # ---------- REVENUE vs EXPENSES (last 6 months, real calendar months) ----------
-        months = []
-        revenue_data = []
-        expense_data = []
-        for year, month in _month_sequence(today, 5):
-            revenue = Sale.objects.filter(
-                organization=org, created_at__year=year, created_at__month=month
-            ).aggregate(total=Sum('total'))['total'] or 0
-            expenses = Expense.objects.filter(
-                organization=org, date__year=year, date__month=month
-            ).aggregate(total=Sum('amount'))['total'] or 0
-            months.append(str(month))
-            revenue_data.append(revenue)
-            expense_data.append(expenses)
-
-        max_revenue = max(revenue_data) if revenue_data else 1
-        max_expense = max(expense_data) if expense_data else 1
-        revenue_percentages = [(r / max_revenue * 100) if max_revenue else 0 for r in revenue_data]
-        expense_percentages = [(e / max_expense * 100) if max_expense else 0 for e in expense_data]
-
-        chart_data = []
-        for i in range(len(months)):
-            chart_data.append({
-                'month': months[i],
-                'revenue_percent': revenue_percentages[i],
-                'expense_percent': expense_percentages[i],
-            })
-
-        # ---------- TOP PRODUCTS ----------
-        top_products = SaleItem.objects.filter(
-            sale__organization=org
-        ).values(
-            'product__name'
-        ).annotate(
-            total_quantity=Sum('quantity'),
-            total_revenue=Sum(F('quantity') * F('unit_price'))
-        ).order_by('-total_revenue')[:5]
-
-        # ---------- ALERTS ----------
-        low_stock_products = Product.objects.filter(
-            organization=org,
-            stock_quantity__lte=F('low_stock_threshold')
+        top_products = (
+            SaleItem.objects.filter(sale__organization=org)
+            .values("product__name")
+            .annotate(
+                total_quantity=Sum("quantity"),
+                total_revenue=Sum(F("quantity") * F("unit_price")),
+            )
+            .order_by("-total_revenue")[:5]
         )
+        low_stock_products = (
+            Product.objects
+            .filter(organization=org, stock_quantity__lte=F("low_stock_threshold"))
+            .exclude(product_type="service")
+            .order_by("stock_quantity")[:5]
+        )
+        recent_sales = (
+            Sale.objects.filter(organization=org)
+            .select_related("customer")
+            .order_by("-created_at")[:5]
+        )
+        stock_health, avg_stock_health = _build_stock_health(org, limit=5)
 
-        overdue_customers = Customer.objects.filter(
-            organization=org,
-            outstanding_balance__gt=0
-        ).order_by('-outstanding_balance')[:5]
-
-        recent_sales = Sale.objects.filter(
-            organization=org
-        ).order_by('-created_at')[:5]
-
-        # ---------- FIRST-LOGIN GUIDANCE ----------
-        #
-        # show_welcome fires once per user, regardless of role, because
-        # every role benefits from the intro. The *content* of slide 2
-        # adapts per role in the template, but the "you haven't seen this
-        # yet" check is the same flag for everyone.
-        #
-        # The checklist is owner-only: cashiers and stock clerks have a
-        # single job each (see slide 2), and putting a "add products,
-        # add customers, record an expense" checklist in front of them
-        # just adds noise to a screen that isn't theirs to complete.
-        # Dismissing the checklist on the owner's dashboard must not
-        # affect anyone else's, so the flag lives on UserPreference
-        # (user-scoped), not on Organization.
-        pref, _ = UserPreference.objects.get_or_create(user=self.request.user)
+        # First-login welcome modal and the owner's getting-started checklist.
+        pref, _ = UserPreference.objects.get_or_create(user=request.user)
         context["show_welcome"] = not pref.tour_seen
 
         if role == "owner" and not pref.getting_started_dismissed:
             checklist = build_checklist(org)
-            # An all_done checklist is redundant noise — hide it. It
-            # will re-appear only if the user restarts the tour via
-            # the header menu, at which point getting_started_dismissed
-            # is reset to False and the (still all-done) checklist
-            # would render... except the build_checklist result will
-            # also be all_done and thus suppressed. That's intentional:
-            # restart brings back the welcome modal, which is what most
-            # users mean by "show me the guide again".
             if not checklist["all_done"]:
                 context["checklist"] = checklist
 
         context.update({
             "today_sales": today_sales,
-            "today_expenses": today_expenses,
-            "gross_profit": gross_profit,
-            "stock_value": stock_value,
-            "products_missing_cost": products_missing_cost,
-            "customer_count": customer_count,
             "sales_change": sales_change,
-            "sales_progress": sales_progress,
-            "sales_trend": sales_trend,
-            "trend_polyline": trend_polyline,
-            "chart_data": chart_data,
+            "sales_trend": _build_sales_trend(org, today, days=7),
             "top_products": top_products,
             "low_stock_products": low_stock_products,
-            "overdue_customers": overdue_customers,
             "recent_sales": recent_sales,
-            "links": ROLE_LINKS.get(role, []),
+            "stock_health": stock_health,
+            "avg_stock_health": avg_stock_health,
+            "customer_count": customer_count,
+            "products_missing_cost": products_missing_cost,
+            "links": links_for(perms),
             "role": role,
+            "show_financials": show_financials,
         })
+
+        # Sensitive keys are only present for roles that hold finance.view.
+        if show_financials:
+            context.update({
+                "today_expenses": today_figures["expenses"],
+                "gross_profit": today_figures["gross_profit"],
+                "net_profit": today_figures["net_profit"],
+                "stock_value": finance.stock_value_at_cost(org),
+                "customers_owing": (
+                    Customer.objects.filter(organization=org, outstanding_balance__gt=0)
+                    .order_by("-outstanding_balance")[:5]
+                ),
+            })
         return context
 
 
 class DashboardKPIPartialView(LoginRequiredMixin, TemplateView):
-    """HTMX endpoint that returns *only* the KPI cards, polled every 30s."""
+    """HTMX fragment with only the top KPI cards (live polling)."""
 
     template_name = "core/_kpi_cards.html"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        organization = self.request.organization
-        today = timezone.localdate()
+        org = self.request.organization
+        show_financials = Perm.FINANCE_VIEW in request_permissions(self.request)
 
-        if not organization:
+        if not org:
             context.update({
-                "today_sales": 0,
-                "today_expenses": 0,
-                "gross_profit": 0,
-                "stock_value": 0,
+                "today_sales": 0, "today_expenses": 0, "gross_profit": 0,
+                "net_profit": 0, "stock_value": 0, "show_financials": False,
             })
             return context
 
-        today_sales = Sale.objects.filter(
-            organization=organization, created_at__date=today
-        ).aggregate(total=Sum('total'))['total'] or 0
-
-        today_expenses = Expense.objects.filter(
-            organization=organization, date=today
-        ).aggregate(total=Sum('amount'))['total'] or 0
-
-        gross_profit = today_sales - today_expenses
-
-        stock_value = Product.objects.filter(
-            organization=organization
-        ).aggregate(total=Sum(F('price') * F('stock_quantity')))['total'] or 0
-
-        context.update({
-            "today_sales": today_sales,
-            "today_expenses": today_expenses,
-            "gross_profit": gross_profit,
-            "stock_value": stock_value,
-        })
+        today = timezone.localdate()
+        figures = finance.period_figures(org, today, today)
+        context.update({"today_sales": figures["revenue"], "show_financials": show_financials})
+        if show_financials:
+            context.update({
+                "today_expenses": figures["expenses"],
+                "gross_profit": figures["gross_profit"],
+                "net_profit": figures["net_profit"],
+                "stock_value": finance.stock_value_at_cost(org),
+            })
         return context
 
 
 # =============================================================================
-# Action menus
+# Navigation menus & first-login guidance
 # =============================================================================
 
 class ActionMenuView(LoginRequiredMixin, TemplateView):
@@ -357,154 +327,154 @@ class MoreMenuView(LoginRequiredMixin, TemplateView):
     template_name = "core/more_menu.html"
 
 
-# =============================================================================
-# First-login guidance actions
-# =============================================================================
-
 class GetStartedActionView(LoginRequiredMixin, View):
-    """
-    One POST endpoint behind every button/link that mutates the
-    first-login guidance flags:
+    """POST: update the guidance flags. 204 for fetch(), redirect for forms."""
 
-        tour-seen  →  welcome modal finished, skipped, or closed.
-                      Fired via fetch() from the modal's
-                      `hidden.bs.modal` handler so it fires in every
-                      terminal case — not just the "Let's start" button.
-
-        dismiss    →  "Hide" on the dashboard checklist.
-
-        restart    →  "Show welcome guide" in the header dropdown.
-                      Brings BOTH the welcome modal and the checklist
-                      back by resetting both flags.
-
-    Responds with HTTP 204 (no content) when called by fetch(), and a
-    redirect to the dashboard otherwise. That split lets the modal's
-    JS call this without touching the page, while a plain form submit
-    (dismiss / restart) behaves like a normal navigation.
-    """
-
-    # Central map of action → field changes. Adding a new action is a
-    # one-line change here; adding a new field is a one-line change in
-    # every dict that needs to touch it.
     ACTIONS = {
         "tour-seen": {"tour_seen": True},
-        "dismiss":   {"getting_started_dismissed": True},
-        "restart":   {"tour_seen": False, "getting_started_dismissed": False},
+        "dismiss": {"getting_started_dismissed": True},
+        "restart": {"tour_seen": False, "getting_started_dismissed": False},
     }
 
-    def post(self, request, action):
+    def post(self, request, action: str):
         changes = self.ACTIONS.get(action)
         if changes is None:
-            # An unrecognised action is a client bug or a probe —
-            # treat it like a missing resource rather than silently
-            # no-op'ing. The URL itself is stable; only `action` is
-            # variable.
             raise Http404
 
         pref, _ = UserPreference.objects.get_or_create(user=request.user)
-        for field, value in changes.items():
-            setattr(pref, field, value)
-        # update_fields is the exact set of fields we just mutated —
-        # keeps the UPDATE statement tight and avoids racing the
-        # auto_now/auto_now_add fields if any get added later.
+        for field_name, value in changes.items():
+            setattr(pref, field_name, value)
         pref.save(update_fields=list(changes))
 
         if request.headers.get("X-Requested-With") == "fetch":
-            # The welcome modal's JS only needs to know the call
-            # succeeded — no body, no redirect.
             return HttpResponse(status=204)
         return redirect("home")
 
 
 # =============================================================================
-# Onboarding wizard
+# Activity log (ADM-03) and notification settings (ENG-09)
 # =============================================================================
 
-class OnboardingWizardView(LoginRequiredMixin, TemplateView):
+class AuditLogListView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, ListView):
     """
-    Landing page for the wizard. Its only job is to redirect users who
-    have already finished it — everyone else falls through to step 1,
-    which the wizard template renders.
-
-    The completion check reads `Organization.onboarding_completed`, NOT
-    `enabled_modules`. The old check would loop anyone who finished the
-    wizard without selecting any modules back into step 1 on every
-    login, because `enabled_modules == []` and "not onboarded" were
-    indistinguishable. See the field docstring in organizations/models.py
-    for why those two signals are deliberately separate.
+    The business's activity log, newest first. Filters: ?action=, ?user=<id>,
+    ?from=YYYY-MM-DD, ?to=YYYY-MM-DD, ?q=text. Read-only.
     """
 
+    required_permission = Perm.AUDIT_VIEW
+    template_name = "core/audit_log.html"
+    context_object_name = "entries"
+    paginate_by = 50
+
+    def get_queryset(self):
+        get = self.request.GET
+        qs = (
+            AuditLog.objects
+            .filter(organization=self.get_organization())
+            .select_related("actor")
+        )
+        if get.get("action") in AuditAction.values:
+            qs = qs.filter(action=get["action"])
+        if (get.get("user") or "").isdigit():
+            qs = qs.filter(actor_id=get["user"])
+
+        start, end = _parse_date(get.get("from")), _parse_date(get.get("to"))
+        if start:
+            qs = qs.filter(created_at__date__gte=start)
+        if end:
+            qs = qs.filter(created_at__date__lte=end)
+
+        q = (get.get("q") or "").strip()
+        if q:
+            qs = qs.filter(Q(summary__icontains=q) | Q(actor_label__icontains=q))
+        return qs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        get = self.request.GET
+        context["actions"] = AuditAction.choices
+        context["members"] = (
+            User.objects.filter(memberships__organization=self.get_organization()).distinct()
+        )
+        context["filters"] = {k: get.get(k, "") for k in ("action", "user", "from", "to", "q")}
+        return context
+
+
+class NotificationSettingsView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, UpdateView):
+    """The user's own notification choices for this business. Works in read-only mode too."""
+
+    required_permission = Perm.NOTIFICATIONS_MANAGE
+    form_class = NotificationSettingsForm
+    template_name = "core/notification_settings.html"
+    success_url = reverse_lazy("notification_settings")
+
+    def get_object(self, queryset=None):
+        return NotificationSetting.for_user(self.request.user, self.get_organization())
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        subscription = getattr(self.request, "subscription", None)
+        # Email summaries are a paid-plan channel; the template can say so.
+        context["email_available"] = bool(subscription and not subscription.plan.is_free)
+        return context
+
+    def form_valid(self, form):
+        messages.success(self.request, "Notification settings saved.")
+        return super().form_valid(form)
+
+
+# =============================================================================
+# Onboarding wizard (6 steps), owner only
+# =============================================================================
+
+class OnboardingWizardView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, TemplateView):
+    """Entry point for the wizard. It changes business settings, so it is owner-only."""
+
+    required_permission = Perm.ORG_CONFIGURE
     template_name = "core/onboarding/wizard.html"
 
     def get(self, request, *args, **kwargs):
-        org = request.organization
-        # `org` can legitimately be None for a superuser with no
-        # Membership. Fall through to the wizard in that case — it's
-        # harmless and better than an error page.
-        if org and org.onboarding_completed:
+        if request.organization.onboarding_completed:
             return redirect("home")
         return super().get(request, *args, **kwargs)
 
 
-class OnboardingStepView(LoginRequiredMixin, SubscriptionWriteRequiredMixin, View):
+class OnboardingStepView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, View):
     """
-    Drives the multi-step wizard. Each POST handles the data for the
-    step it was called on, then renders (or redirects to) the next step.
+    Steps: 1 business type, 2 size, 3 modules, 4 optional team invite,
+    5 location and currency, 6 completion.
 
-    Steps, in order:
-        1  Business type
-        2  Business size
-        3  Enabled modules
-        4  Invite the first employee (optional — "Skip" leaves it blank)
-        5  Summary / "you're all set"
-
-    The key side effect is on step 5's POST: flipping
-    Organization.onboarding_completed to True. That's what stops
-    OnboardingWizardView and accounts.views.PostLoginRouterView from
-    sending the user back here.
-
-    Both GET and POST refuse to run once the flag is set, so a stale
-    bookmark or a browser Back button can't drop a finished user into
-    an old step.
+    POST always redirects to the next step, so a refresh cannot resubmit a form
+    or create a second invitation. Intentionally has no write-lock mixin, so a
+    read-only business can still finish setup.
     """
 
-    def get(self, request, step):
-        # Defensive: if the wizard is already done, don't let a stale
-        # bookmark re-open it. The check reads the same flag the wizard
-        # landing page and the post-login router read, so all three
-        # agree about what "finished" means.
-        org = request.organization
-        if org and org.onboarding_completed:
+    required_permission = Perm.ORG_CONFIGURE
+
+    @staticmethod
+    def _valid(step: int) -> None:
+        if not 1 <= step <= MAX_ONBOARDING_STEP:
+            raise Http404
+
+    def get(self, request, step: int):
+        self._valid(step)
+        if request.organization.onboarding_completed:
             return redirect("home")
 
         context = {}
-        if step == 5:
-            # Set by step 4 below, popped once so a page refresh can't
-            # re-show it. (Step 4's invite is optional, so this is often
-            # None — that's fine, the template handles it.)
+        if step == MAX_ONBOARDING_STEP:
+            # Pop once so a reload doesn't show the one-time invite link again.
             context["invite_link"] = request.session.pop("onboarding_invite_link", None)
         return render(request, f"core/onboarding/step_{step}.html", context)
 
-    def post(self, request, step):
+    def post(self, request, step: int):
+        self._valid(step)
         org = request.organization
-        if not org:
-            # No org to onboard — a superuser without a Membership,
-            # most likely. Nothing sensible to do here but send them
-            # home, where the ROLE_LINKS early-return handles it.
-            return redirect("home")
-
-        # Same defensive check as GET above. If the wizard is already
-        # finished, ignore a straggling POST (double-submit, bookmark
-        # replay, etc.) and send the user to the dashboard.
         if org.onboarding_completed:
             return redirect("home")
 
-        step_context = {}
-
         if step == 1:
             business_type = request.POST.get("business_type")
-            # Validate against the real choices — previously any string
-            # from the POST body was written straight through.
             if business_type in dict(org.BUSINESS_TYPES):
                 org.business_type = business_type
                 org.save(update_fields=["business_type"])
@@ -516,62 +486,62 @@ class OnboardingStepView(LoginRequiredMixin, SubscriptionWriteRequiredMixin, Vie
                 org.save(update_fields=["business_size"])
 
         elif step == 3:
-            modules = request.POST.getlist("modules")
-            org.enabled_modules = modules
+            # Well-formed slugs only, capped, de-duplicated, order kept.
+            picked = [m for m in request.POST.getlist("modules") if MODULE_SLUG.match(m)]
+            org.enabled_modules = list(dict.fromkeys(picked))[:MAX_MODULES]
             org.save(update_fields=["enabled_modules"])
 
         elif step == 4:
-            # Optional: create a real Invitation, same as the Team page's
-            # InviteEmployeeView — see accounts.models.Invitation.
-            # Silently skipped if left blank, since this step is optional
-            # ("Skip"). The generated link is stashed in the session so
-            # step 5 can display it once.
-            full_name = request.POST.get("full_name", "").strip()
-            role_slug = request.POST.get("role", "")
-            if full_name and role_slug:
-                from django.urls import reverse
-
-                from accounts.models import Invitation, Role
-
-                role = (
-                    Role.objects
-                    .filter(Q(organization__isnull=True) | Q(organization=org),
-                            slug=role_slug)
-                    .exclude(slug="owner")
-                    .first()
-                )
-                if role:
-                    invitation = Invitation.objects.create(
-                        organization=org,
-                        role=role,
-                        invited_by=request.user,
-                        full_name=full_name,
-                        phone_number=request.POST.get("phone_number", "").strip(),
-                    )
-                    request.session["onboarding_invite_link"] = request.build_absolute_uri(
-                        reverse("accept_invitation", kwargs={"token": invitation.token})
-                    )
+            self._handle_optional_invite(request, org)
 
         elif step == 5:
-            # Final step. Mark the org as onboarded, then send the owner
-            # to the dashboard. From this point on:
-            #   * OnboardingWizardView.get() redirects here.
-            #   * PostLoginRouterView.get() routes to /dashboard/.
-            #   * This view's GET and POST both bail out above.
-            # All four checks read the same flag, so they can't disagree.
+            org.address = request.POST.get("address", "").strip()[:255]
+            org.city = request.POST.get("city", "").strip()[:100]
+            org.phone_number = _clean_phone(request.POST.get("phone_number"))
+            currency = request.POST.get("currency")
+            if currency in dict(org.CURRENCY_CHOICES):
+                org.currency = currency
+            org.save(update_fields=["address", "city", "phone_number", "currency"])
+
+        elif step == MAX_ONBOARDING_STEP:
             org.onboarding_completed = True
             org.save(update_fields=["onboarding_completed"])
             return redirect("home")
 
-        # Advance to the next step. Steps 1–4 fall through to here with
-        # a plain render; step 5 never reaches this point because it
-        # returned above.
         next_step = step + 1
-        if next_step > 5:
+        if next_step > MAX_ONBOARDING_STEP:
             return redirect("home")
-        if next_step == 5:
-            step_context["invite_link"] = request.session.pop("onboarding_invite_link", None)
-        return render(request, f"core/onboarding/step_{next_step}.html", step_context)
+        return redirect("onboarding_step", step=next_step)
+
+    @staticmethod
+    def _handle_optional_invite(request, org) -> None:
+        """Create a staff invitation if name and role are given and the plan allows another user."""
+        full_name = request.POST.get("full_name", "").strip()[:200]
+        role_slug = request.POST.get("role", "").strip()
+        if not (full_name and role_slug):
+            return
+
+        ok, message = check_limit(org, "users")
+        if not ok:
+            messages.warning(request, message)
+            return
+
+        role = (
+            Role.objects
+            .filter(Q(organization__isnull=True) | Q(organization=org), slug=role_slug)
+            .exclude(slug="owner")
+            .first()
+        )
+        if not role:
+            return
+
+        invitation = Invitation.objects.create(
+            organization=org, role=role, invited_by=request.user, full_name=full_name,
+            phone_number=_clean_phone(request.POST.get("phone_number")),
+        )
+        base_url = getattr(dj_settings, "BASE_URL", "").rstrip("/")
+        invite_path = reverse("accept_invitation", kwargs={"token": invitation.token})
+        request.session["onboarding_invite_link"] = f"{base_url}{invite_path}"
 
 
 # =============================================================================
@@ -579,16 +549,8 @@ class OnboardingStepView(LoginRequiredMixin, SubscriptionWriteRequiredMixin, Vie
 # =============================================================================
 
 class LandingPageView(TemplateView):
-    """
-    Public landing page.
+    """Public marketing page. Signed-in users go straight to the dashboard."""
 
-    - Logged-in users are redirected to the dashboard.
-    - Anonymous visitors see the marketing page.
-    - Subscription plans are loaded from the DB (so pricing changes in
-      /admin/ reflect on the landing page automatically).
-    - A small set of live stats are shown (business count, etc.) so the
-      page feels alive without needing a full analytics pipeline.
-    """
     template_name = "landing.html"
 
     def get(self, request, *args, **kwargs):
@@ -598,16 +560,18 @@ class LandingPageView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-
         context["plans"] = (
-            SubscriptionPlan.objects.filter(is_active=True)
-            .order_by("sort_order", "price_monthly")
+            SubscriptionPlan.objects.filter(is_active=True).order_by("sort_order", "price_monthly")
         )
-
-        # Live stats — counts only, cheap queries. If you grow past
-        # ~10k orgs, cache these for 10 minutes instead.
-        context["business_count"] = Organization.objects.count()
-        context["product_count"] = Product.objects.count()
-        context["transaction_count"] = Sale.objects.count()
-
+        context.update(cache.get_or_set(
+            LANDING_STATS_CACHE_KEY, self._compute_stats, timeout=LANDING_STATS_TIMEOUT,
+        ))
         return context
+
+    @staticmethod
+    def _compute_stats() -> dict[str, int]:
+        return {
+            "business_count": Organization.objects.count(),
+            "product_count": Product.objects.count(),
+            "transaction_count": Sale.objects.count(),
+        }

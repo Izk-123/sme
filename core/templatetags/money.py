@@ -1,72 +1,136 @@
+# core/templatetags/money.py
 """
-Currency formatting for templates.
+Money formatting for templates.
 
-Store money as Decimal in the DB (correctness); show whole kwacha in the
-UI (usability). This filter takes a Decimal/float/int/None and returns
-a human-formatted string like "MK21,957".
+Two bugs in the previous version:
 
-Currency symbol comes from request.organization.currency (set by
-CurrentMembershipMiddleware) and falls back to "MK" if unavailable.
+  1. It printed the currency *code* (MWK) instead of the local symbol
+     (MK), so pages read "MWK21,957" instead of "MK21,957".
+  2. The comment said "round half up", but Decimal.quantize() without
+     an explicit rounding argument uses ROUND_HALF_EVEN (banker's
+     rounding), so 2.5 → 2 and 3.5 → 4. That is surprising for shop
+     totals and visibly wrong when a customer adds up prices by hand.
+
+Both are fixed below. The module is loaded as a builtin in
+settings.TEMPLATES, so every template can use either:
+
+    {% money amount %}          {# tag, reads org currency from context #}
+    {{ amount|money }}          {# filter, defaults to MWK #}
+    {{ amount|money:"2" }}      {# filter, two decimals #}
+
+The tag form (takes_context=True) is preferred because it respects
+Organization.currency. The filter is provided for places that do not
+have a context (e.g. a model method's __str__).
 """
-from decimal import Decimal, InvalidOperation
+
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django import template
-from django.template.defaultfilters import floatformat
 
 register = template.Library()
 
-DEFAULT_SYMBOL = "MK"
+
+# Currency code → human-readable symbol.
+# Add entries as new markets come online.
+SYMBOLS = {
+    "MWK": "MK",
+    "USD": "$",
+    "GBP": "£",
+    "EUR": "€",
+    "ZAR": "R",
+}
+
+DEFAULT_CURRENCY = "MWK"
 
 
-def _symbol(context):
-    request = context.get("request")
-    if request is None:
-        return DEFAULT_SYMBOL
-    org = getattr(request, "organization", None)
-    if org is not None and getattr(org, "currency", None):
-        return org.currency
-    return DEFAULT_SYMBOL
+# =============================================================================
+# Internal helpers
+# =============================================================================
 
-
-def _to_decimal(value):
-    if value is None or value == "":
+def _coerce_decimal(amount) -> Decimal:
+    """
+    Turn anything template-shaped (None, str, int, float, Decimal)
+    into a Decimal. Returns 0 for unparseable input so a template
+    typo produces "MK0" rather than a 500.
+    """
+    if amount is None or amount == "":
         return Decimal("0")
-    if isinstance(value, Decimal):
-        return value
+    if isinstance(amount, Decimal):
+        return amount
+    if isinstance(amount, (int, float)):
+        return Decimal(str(amount))
     try:
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
+        # Tolerate "1,234.56" from a template that printed a formatted value.
+        return Decimal(str(amount).replace(",", "").strip())
+    except (InvalidOperation, ValueError):
         return Decimal("0")
 
 
-@register.simple_tag(takes_context=True)
-def money(context, value, show_cents=False):
+def _format(amount, symbol: str, decimals: int | None) -> str:
     """
-    Format a monetary value for display.
+    Render `amount` with `symbol`, separated thousands, and explicit
+    half-up rounding.
 
-    Usage:
-        {% money sale.total %}              -> MK21,957
-        {% money sale.total show_cents=True %}  -> MK21,957.46
-        {% money expense.amount %}          -> MK5,000
-
-    - Whole kwacha by default (no decimals). Pass show_cents=True only
-      for contexts where cents genuinely matter (e.g. a formal invoice
-      PDF for a foreign customer).
-    - Thousands separator via Python's comma formatting.
-    - None/empty/garbage -> MK0 (never crashes a template).
+    Default decimals: 0 for kwacha (customers do not care about
+    tambala), 2 for other currencies (where cents matter).
     """
-    amount = _to_decimal(value)
+    value = _coerce_decimal(amount)
+    if decimals is None:
+        decimals = 0 if symbol == "MK" else 2
+    quant = Decimal(10) ** -decimals
+    rounded = value.quantize(quant, rounding=ROUND_HALF_UP)
+    return f"{symbol}{rounded:,.{decimals}f}"
 
-    if show_cents:
-        # Two decimal places with thousands separator
-        formatted = f"{amount:,.2f}"
-    else:
-        # Round half-up to nearest whole kwacha, then format with commas
-        rounded = amount.quantize(Decimal("1"))
-        formatted = f"{rounded:,}"
 
-    symbol = _symbol(context)
-    # Negative amounts: "-MK21,957" reads cleaner than "MK-21,957"
-    if formatted.startswith("-"):
-        return f"-{symbol}{formatted[1:]}"
-    return f"{symbol}{formatted}"
+def _org_currency(context) -> tuple[str, str]:
+    """
+    Read Organization.currency from the template context.
+
+    The middleware puts request.organization in every request, and the
+    default Django context processor exposes `request`. So this works
+    without any extra context wiring.
+    """
+    request = context.get("request") if context else None
+    org = getattr(request, "organization", None) if request else None
+    code = (getattr(org, "currency", None) or DEFAULT_CURRENCY).upper()
+    return code, SYMBOLS.get(code, code)
+
+
+# =============================================================================
+# Template tag — preferred, respects organization currency
+# =============================================================================
+
+@register.simple_tag(takes_context=True, name="money")
+def money_tag(context, amount, decimals=None):
+    """
+    {% money 21957 %}            → MK21,957
+    {% money 21957 "2" %}        → MK21,957.00
+    """
+    _, symbol = _org_currency(context)
+    if decimals is not None:
+        try:
+            decimals = int(decimals)
+        except (TypeError, ValueError):
+            decimals = None
+    return _format(amount, symbol, decimals)
+
+
+# =============================================================================
+# Filter — fallback for places without a context
+# =============================================================================
+
+@register.filter(name="money")
+def money_filter(amount, decimals=None):
+    """
+    {{ 21957|money }}            → MK21,957
+    {{ 21957|money:"2" }}        → MK21,957.00
+
+    Defaults to MWK because a filter has no context to read.
+    """
+    symbol = SYMBOLS.get(DEFAULT_CURRENCY, DEFAULT_CURRENCY)
+    if decimals is not None:
+        try:
+            decimals = int(decimals)
+        except (TypeError, ValueError):
+            decimals = None
+    return _format(amount, symbol, decimals)

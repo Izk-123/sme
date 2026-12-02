@@ -1,18 +1,12 @@
 from django import forms
 
+from .models import NotificationSetting
+
 
 class BootstrapFormMixin:
     """
-    Adds Bootstrap's form-control / form-select / form-check-input classes
-    to every field's widget automatically. Django's default widgets carry
-    no CSS classes at all, so a template that just does `{{ field }}` in
-    a loop (change_password.html, invite_employee.html, signup.html, etc.)
-    renders plain unstyled <input> tags unless something adds these
-    classes - this is that something, applied once here instead of
-    repeated by hand on every form.
-
-    Any form that wants Bootstrap-styled fields should inherit this
-    FIRST, e.g. `class MyForm(BootstrapFormMixin, forms.Form):`.
+    Adds Bootstrap's form-control / form-select / form-check-input classes to
+    every widget. Inherit it FIRST: class MyForm(BootstrapFormMixin, forms.Form).
     """
 
     def __init__(self, *args, **kwargs):
@@ -27,3 +21,17 @@ class BootstrapFormMixin:
             else:
                 css_class = "form-control"
             widget.attrs["class"] = f"{existing} {css_class}".strip()
+
+
+class NotificationSettingsForm(BootstrapFormMixin, forms.ModelForm):
+    """Per-user, per-business notification choices (SRS ENG-09)."""
+
+    class Meta:
+        model = NotificationSetting
+        fields = ["daily_summary", "summary_in_app", "summary_email", "sale_alerts"]
+        labels = {
+            "daily_summary": "Daily summary",
+            "summary_in_app": "Show the summary in the app",
+            "summary_email": "Email me the summary",
+            "sale_alerts": "Tell me when staff record a sale",
+        }
