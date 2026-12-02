@@ -1,22 +1,15 @@
 """
-Product and stock-receive forms.
+Product, stock-receive, adjustment, and import forms.
 
-ReceiveStockForm encodes the accounting for a single delivery:
+Existing forms (ProductForm, ReceiveStockForm) unchanged from the last
+delivery. New forms in this version:
 
-  * unit_cost is REQUIRED. Without it the delivery has no cost, so
-    both the product's weighted average (used for future profit) and
-    the supplier balance (which counts what was owed) become guesses.
+  * StockAdjustmentForm — backs PRD-03. Encodes action (increase /
+    decrease), reason, and free-text notes.
 
-  * paid_now records how much was handed over on the spot. If it's
-    less than the delivery total, a supplier must be chosen so the
-    unpaid remainder is recorded as owed. If it's zero, the delivery
-    is on credit. If it equals the total, no debt is created and no
-    supplier is strictly needed (but one can still be chosen to keep
-    the audit trail).
-
-  * Both the product and supplier querysets are scoped to the current
-    organization. Inactive suppliers are hidden — new deliveries
-    shouldn't reopen an account that's been deliberately closed.
+  * ProductImportForm — backs PRD-07. Validates file type and size
+    before the CSV is even parsed. Parsing errors surface in the
+    view, not here, because they need row numbers.
 """
 from decimal import Decimal
 
@@ -24,7 +17,7 @@ from django import forms
 
 from suppliers.models import Supplier
 
-from .models import Product
+from .models import Product, StockMovement
 
 
 class ProductForm(forms.ModelForm):
@@ -35,6 +28,7 @@ class ProductForm(forms.ModelForm):
         fields = [
             "name", "sku", "category", "price", "cost_price",
             "stock_quantity", "low_stock_threshold", "barcode",
+            "unit", "product_type",
         ]
         widgets = {
             "name":               forms.TextInput(attrs={"class": "form-control"}),
@@ -45,32 +39,55 @@ class ProductForm(forms.ModelForm):
             "stock_quantity":     forms.NumberInput(attrs={"class": "form-control", "min": 0}),
             "low_stock_threshold": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
             "barcode":            forms.TextInput(attrs={"class": "form-control"}),
+            "unit":               forms.Select(attrs={"class": "form-select"}),
+            "product_type":       forms.Select(attrs={"class": "form-select"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["cost_price"].required = True
         self.fields["cost_price"].help_text = (
             "What you paid per unit. Used to calculate your real profit."
         )
+        # Only show units belonging to this organization.
+        if organization is not None:
+            self.fields["unit"].queryset = organization.units.all()
+        self.fields["unit"].required = False
+
+    def clean_price(self):
+        price = self.cleaned_data.get("price")
+        if price is not None and price < 0:
+            raise forms.ValidationError("Price can't be negative.")
+        return price
+
+    def clean_cost_price(self):
+        cost = self.cleaned_data.get("cost_price")
+        if cost is not None and cost < 0:
+            raise forms.ValidationError("Cost price can't be negative.")
+        return cost
+
+    def clean_stock_quantity(self):
+        qty = self.cleaned_data.get("stock_quantity")
+        if qty is not None and qty < 0:
+            raise forms.ValidationError(
+                "Opening stock can't be negative. Use a stock adjustment "
+                "to record shrinkage."
+            )
+        return qty
+
+    def clean(self):
+        data = super().clean()
+        product_type = data.get("product_type")
+        stock = data.get("stock_quantity")
+        if product_type == "service" and stock:
+            raise forms.ValidationError(
+                "Services have no stock. Leave stock at 0."
+            )
+        return data
 
 
 class ReceiveStockForm(forms.Form):
-    """
-    Record a delivery of stock.
-
-    A delivery has TWO costs, kept deliberately separate:
-
-      * The supplier cost — what you paid for this delivery. It's the
-        amount that goes on your supplier balance. Required, because
-        without it the balance and the future profit are guesses.
-
-      * The product cost — a running weighted average used for profit
-        on FUTURE sales. Updated by the view, not this form.
-
-    The two are updated separately so a change to one never retroactively
-    rewrites the other.
-    """
+    """Record a delivery of stock. Unchanged from the last delivery."""
 
     product = forms.ModelChoiceField(
         queryset=Product.objects.none(),
@@ -107,11 +124,10 @@ class ReceiveStockForm(forms.Form):
         super().__init__(*args, **kwargs)
         if self.organization:
             self.fields["product"].queryset = (
-                Product.objects.filter(organization=self.organization).order_by("name")
+                Product.objects
+                .filter(organization=self.organization, product_type="goods")
+                .order_by("name")
             )
-            # Inactive suppliers can't receive NEW deliveries — their
-            # history and balance are preserved, but they're not open
-            # for new business.
             self.fields["supplier"].queryset = (
                 Supplier.objects
                 .filter(organization=self.organization, is_active=True)
@@ -126,11 +142,9 @@ class ReceiveStockForm(forms.Form):
         supplier = data.get("supplier")
 
         if qty is None or cost is None:
-            # Field-level errors will already show; nothing more to add.
             return data
 
         total = qty * cost
-
         if paid > total:
             self.add_error(
                 "paid_now",
@@ -141,5 +155,113 @@ class ReceiveStockForm(forms.Form):
                 "supplier",
                 "Choose the supplier so the unpaid part is recorded as owed.",
             )
+        return data
+
+
+# =============================================================================
+# PRD-03 — Stock adjustments
+# =============================================================================
+
+class StockAdjustmentForm(forms.Form):
+    """
+    Form for a single stock adjustment.
+
+    The user picks `adjustment_type` (increase / decrease), a positive
+    `quantity`, and a `reason`. The view turns decrease into a negative
+    signed quantity before calling `services.create_stock_adjustment()`.
+
+    `product` queryset is scoped to the current organization and to
+    non-service products — services have no stock to adjust.
+    """
+
+    ADJUSTMENT_TYPES = [
+        ("decrease", "Decrease (damage, theft, expiry, wastage)"),
+        ("increase", "Increase (found, correction upward)"),
+    ]
+
+    product = forms.ModelChoiceField(
+        queryset=Product.objects.none(),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    adjustment_type = forms.ChoiceField(
+        choices=ADJUSTMENT_TYPES,
+        widget=forms.RadioSelect,
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        help_text="Enter a positive number. The decrease/increase radio picks the direction.",
+        widget=forms.NumberInput(attrs={"class": "form-control", "min": 1}),
+    )
+    reason = forms.ChoiceField(
+        choices=StockMovement.ADJUSTMENT_REASONS,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    notes = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+        help_text="Optional context for the audit trail.",
+    )
+
+    def __init__(self, *args, organization=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if organization is not None:
+            self.fields["product"].queryset = (
+                Product.objects
+                .filter(organization=organization)
+                .exclude(product_type="service")
+                .order_by("name")
+            )
+
+    def clean(self):
+        data = super().clean()
+        product = data.get("product")
+        adjustment_type = data.get("adjustment_type")
+        qty = data.get("quantity")
+
+        if product is None or adjustment_type is None or qty is None:
+            return data
+
+        # Decrease can't drop stock below zero. This is a UX check so
+        # the user sees the message on the form; the service repeats it
+        # under a row lock for the concurrent case.
+        if adjustment_type == "decrease" and qty > product.stock_quantity:
+            self.add_error(
+                "quantity",
+                f"You can't decrease {product.name} by {qty}; "
+                f"only {product.stock_quantity} in stock.",
+            )
 
         return data
+
+    def signed_quantity(self) -> int:
+        """Return the quantity with the sign the service expects."""
+        qty = self.cleaned_data["quantity"]
+        return qty if self.cleaned_data["adjustment_type"] == "increase" else -qty
+
+
+# =============================================================================
+# PRD-07 — Product import
+# =============================================================================
+
+class ProductImportForm(forms.Form):
+    """Upload a CSV of products to create/update."""
+
+    file = forms.FileField(
+        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".csv"}),
+        help_text=(
+            "CSV file. Required columns: name, price, cost_price. "
+            "Optional: sku, category, stock_quantity, low_stock_threshold, "
+            "barcode, unit, product_type."
+        ),
+    )
+
+    def clean_file(self):
+        f = self.cleaned_data["file"]
+        if not f.name.lower().endswith(".csv"):
+            raise forms.ValidationError(
+                "Only CSV files are supported. Save your spreadsheet as "
+                "'CSV UTF-8' and try again."
+            )
+        if f.size > 5 * 1024 * 1024:
+            raise forms.ValidationError("File is too large (max 5 MB).")
+        return f

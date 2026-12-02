@@ -1,25 +1,30 @@
 """
 Sales and inventory views.
 
-Multi-tenancy rule that applies everywhere in this module:
-    every ORM lookup that takes an ID from the request also filters by
-    organization. Product.objects.get(pk=...) alone is a cross-tenant bug.
+Multi-tenancy rule: every queryset is filtered by `organization`.
+Transactional rule: every write view runs inside `transaction.atomic`.
+Plan limits: enforced on product creation (`PlanLimitMixin`), CSV product
+import (`check_limit(..., adding=len(rows))`), and sale creation
+(`check_limit(..., "transactions")`).
+Audit logging: `ProductExportView` uses `AuditedExportMixin` and
+`ProductImportView` records `AuditAction.IMPORT` after import.
 
-Transactional rule for write views:
-    anything that touches Sale, SaleItem, Product.stock_quantity,
-    StockMovement, or Customer.outstanding_balance runs inside
-    transaction.atomic().
+Added in this version for §6.3 of the SRS:
+  * StockAdjustmentView       (PRD-03)
+  * StockAdjustmentListView   (PRD-03)
+  * ProductImportView         (PRD-07)
+  * ProductExportView         (PRD-07)
 """
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.db import IntegrityError, transaction
 from django.db.models import F, Sum
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render, reverse
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -29,19 +34,30 @@ from django.views.generic import (
     CreateView, DetailView, FormView, ListView, TemplateView, UpdateView,
 )
 
+from core.audit import AuditedExportMixin, record
+from core.models import AuditAction
 from core.permissions import (
     OrganizationMixin,
     RoleRequiredMixin,
     SubscriptionWriteRequiredMixin,
 )
 from customers.models import Customer
+from subscriptions.mixins import PlanLimitMixin
+from subscriptions.services import check_limit
 from suppliers.models import Supplier, SupplierPayment
 
-from .forms import ProductForm, ReceiveStockForm
+from . import services
+from .forms import (
+    ProductForm,
+    ProductImportForm,
+    ReceiveStockForm,
+    StockAdjustmentForm,
+)
 from .models import Product, Sale, SaleItem, StockMovement
 
 
 VALID_PAYMENT_METHODS = {code for code, _label in Sale.PAYMENT_METHODS}
+MAX_DUE_DATE_BACKDATE = timedelta(days=1)
 
 
 class SaleError(Exception):
@@ -80,7 +96,7 @@ class SaleListView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, Lis
         qs = (
             super().get_queryset()
             .filter(organization=self.get_organization())
-            .select_related("customer")
+            .select_related("customer", "created_by")
             .order_by("-created_at")
         )
 
@@ -92,25 +108,20 @@ class SaleListView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, Lis
         if payment in VALID_PAYMENT_METHODS:
             qs = qs.filter(payment_method=payment)
 
-        # Status filter: paid = fully paid; partial = some paid; due =
-        # anything with an outstanding amount.
         status = self.request.GET.get("status")
         if status == "paid":
             qs = qs.filter(amount_paid__gte=F("total"))
         elif status == "due":
             qs = qs.filter(amount_paid__lt=F("total"))
         elif status == "partial":
-            qs = qs.filter(
-                amount_paid__lt=F("total"),
-                amount_paid__gt=0,
-            )
+            qs = qs.filter(amount_paid__lt=F("total"), amount_paid__gt=0)
 
         date = self.request.GET.get("date")
         if date:
             try:
-                timezone.datetime.strptime(date, "%Y-%m-%d")
-                qs = qs.filter(created_at__date=date)
-            except ValueError:
+                parsed = datetime.strptime(date, "%Y-%m-%d").date()
+                qs = qs.filter(created_at__date=parsed)
+            except (ValueError, TypeError):
                 pass
 
         return qs
@@ -124,9 +135,9 @@ class SaleListView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, Lis
             organization=organization, is_active=True,
         )
         context["today_sales"] = float(
-            Sale.objects.filter(
-                organization=organization, created_at__date=today,
-            ).aggregate(total=Sum("total"))["total"] or 0
+            Sale.objects
+            .filter(organization=organization, created_at__date=today)
+            .aggregate(total=Sum("total"))["total"] or 0
         )
         context["selected_customer"] = self.request.GET.get("customer", "")
         context["selected_payment"] = self.request.GET.get("payment", "")
@@ -146,16 +157,23 @@ class RecordSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, T
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         organization = self.get_organization()
-        context["products"] = Product.objects.filter(organization=organization)
-        context["customers"] = Customer.objects.filter(
-            organization=organization, is_active=True,
+        # Services are not sellable via the standard sale form (no stock
+        # to decrement); a dedicated service-invoice flow is a follow-up.
+        context["products"] = (
+            Product.objects
+            .filter(organization=organization)
+            .exclude(product_type="service")
+            .order_by("name")
+        )
+        context["customers"] = (
+            Customer.objects
+            .filter(organization=organization, is_active=True)
+            .order_by("name")
         )
         context["barcode_enabled"] = bool(
             self.request.subscription
             and self.request.subscription.has_feature("barcode")
         )
-        # Fresh token per form render. The POST echoes it back; a
-        # double-submit fails on Sale.submission_token's unique index.
         context["submission_token"] = uuid.uuid4().hex
         return context
 
@@ -170,8 +188,11 @@ class AddItemRowView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, T
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["products"] = Product.objects.filter(
-            organization=self.get_organization(),
+        context["products"] = (
+            Product.objects
+            .filter(organization=self.get_organization())
+            .exclude(product_type="service")
+            .order_by("name")
         )
         return context
 
@@ -191,9 +212,14 @@ class CalculateTotalsView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMix
 
     def post(self, request, *args, **kwargs):
         wanted = _parse_lines(request.POST)
+        if not wanted:
+            return HttpResponseBadRequest("No valid line items.")
         prices = dict(
             Product.objects
-            .filter(organization=self.get_organization(), pk__in=wanted.keys())
+            .filter(
+                organization=self.get_organization(),
+                pk__in=wanted.keys(),
+            )
             .values_list("pk", "price")
         )
         total = sum(
@@ -210,19 +236,9 @@ class CalculateTotalsView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMix
 class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                      SubscriptionWriteRequiredMixin, View):
     """
-    Create a sale with every side effect in one transaction.
-
-    Handles all three of:
-      * fully paid (amount_paid == total)
-      * partial credit (0 < amount_paid < total, customer required)
-      * full credit (amount_paid == 0, customer required)
-
-    Idempotency: the client sends a submission_token with the POST.
-    A duplicate token means the sale already saved — we redirect to the
-    list instead of creating a second row. The same protection is
-    enforced at the database level by Sale.submission_token's unique
-    index; the IntegrityError path covers a race between the pre-check
-    and the insert.
+    Create a sale with every side effect in one transaction. Enforces the
+    plan `transactions` limit upfront; returns an HTMX-compatible receipt
+    fragment on validation or limit errors.
     """
 
     allowed_roles = ["owner", "cashier"]
@@ -240,17 +256,19 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
     def post(self, request, *args, **kwargs):
         org = self.get_organization()
 
-        # ---- Idempotency: refuse duplicate submissions early ----
+        # Enforce subscription transaction limits before processing line items.
+        ok, message = check_limit(org, "transactions")
+        if not ok:
+            return self._error(request, message)
+
         token = (request.POST.get("submission_token") or "").strip()[:64] or None
         if token and Sale.objects.filter(submission_token=token).exists():
             return self._redirect_success(request)
 
-        # ---- Payment method ----
         payment_method = request.POST.get("payment_method", "cash")
         if payment_method not in VALID_PAYMENT_METHODS:
             return self._error(request, "Choose a valid payment method.")
 
-        # ---- Customer ----
         customer = None
         customer_id = (request.POST.get("customer") or "").strip()
         if customer_id:
@@ -262,17 +280,12 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
             if customer is None:
                 return self._error(request, "Customer not found.")
 
-        # ---- Items ----
         wanted = _parse_lines(request.POST)
         if not wanted:
             return self._error(
                 request, "Add at least one product before completing the sale.",
             )
 
-        # ---- Parse amount_paid and due_date ----
-        # amount_paid defaults to the (yet-to-be-computed) total, meaning
-        # "fully paid". The user can lower it to record a partial credit
-        # sale. If they pick method='credit' we force amount_paid=0.
         raw_amount = (request.POST.get("amount_paid") or "").strip()
         raw_due = (request.POST.get("due_date") or "").strip()
 
@@ -282,10 +295,14 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                 due_date = datetime.strptime(raw_due, "%Y-%m-%d").date()
             except ValueError:
                 return self._error(request, "Invalid due date.")
+            if due_date < timezone.localdate() - MAX_DUE_DATE_BACKDATE:
+                return self._error(
+                    request,
+                    "Due date can't be more than one day in the past.",
+                )
 
         try:
             with transaction.atomic():
-                # Lock products.
                 products = {
                     p.pk: p
                     for p in Product.objects
@@ -303,7 +320,6 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                 if short:
                     raise SaleError(" & ".join(short))
 
-                # Compute total from the database (never from the browser).
                 total = Decimal("0")
                 for pk, qty in wanted.items():
                     total += products[pk].price * qty
@@ -312,7 +328,6 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                         "Sale total is zero. Check that your products have prices set."
                     )
 
-                # Resolve amount_paid against the real total.
                 if payment_method == "credit":
                     amount_paid = Decimal("0")
                     if raw_amount:
@@ -334,8 +349,6 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                     except InvalidOperation:
                         raise SaleError("Amount paid is not a valid number.")
                     if amount_paid == 0:
-                        # Cashier picked a real method but paid nothing —
-                        # treat it as a full credit sale.
                         payment_method = "credit"
 
                 if amount_paid < 0 or amount_paid > total:
@@ -349,7 +362,6 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                         "debt is recorded."
                     )
 
-                # Create the sale.
                 sale = Sale.objects.create(
                     organization=org,
                     customer=customer,
@@ -361,7 +373,6 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                     created_by=request.user,
                 )
 
-                # Items, stock, movements.
                 for pk, qty in wanted.items():
                     p = products[pk]
                     SaleItem.objects.create(
@@ -377,15 +388,11 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                         reference=f"Sale #{sale.pk}",
                     )
 
-                # Recalculate the customer's balance once, from source.
                 if customer is not None:
                     locked = Customer.objects.select_for_update().get(pk=customer.pk)
                     locked.update_balance()
 
         except IntegrityError:
-            # Concurrent duplicate submission: the other request won the
-            # unique constraint on submission_token. That request already
-            # created the sale — treat this one as a duplicate and go home.
             if token and Sale.objects.filter(submission_token=token).exists():
                 return self._redirect_success(request)
             raise
@@ -396,7 +403,7 @@ class CreateSaleView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
 
 
 # =============================================================================
-# 5. Inventory
+# 5. Inventory list
 # =============================================================================
 
 class InventoryListView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, ListView):
@@ -407,15 +414,29 @@ class InventoryListView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin
     allowed_roles = ["owner", "stock_clerk", "accountant"]
 
     def get_queryset(self):
-        qs = super().get_queryset().filter(organization=self.get_organization())
+        qs = (
+            super().get_queryset()
+            .filter(organization=self.get_organization())
+            .select_related("unit")
+            .order_by("name")
+        )
         q = self.request.GET.get("q")
         if q:
             qs = qs.filter(name__icontains=q)
-        return qs.order_by("name")
+        ptype = self.request.GET.get("type")
+        if ptype in dict(Product.PRODUCT_TYPES):
+            qs = qs.filter(product_type=ptype)
+        return qs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["product_types"] = Product.PRODUCT_TYPES
+        context["selected_type"] = self.request.GET.get("type", "")
+        return context
 
 
 # =============================================================================
-# 6. Receive stock  (unchanged from your current file)
+# 6. Receive stock
 # =============================================================================
 
 class ReceiveStockView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
@@ -480,6 +501,14 @@ class ReceiveStockView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
                 reference="Paid on delivery", created_by=self.request.user,
             )
 
+        if supplier is not None:
+            locked_supplier = (
+                Supplier.objects.select_for_update().get(pk=supplier.pk)
+            )
+            update_balance = getattr(locked_supplier, "update_balance", None)
+            if callable(update_balance):
+                update_balance()
+
         messages.success(
             self.request,
             f"Received {qty} x {product.name}. New stock: {product.stock_quantity}.",
@@ -488,7 +517,7 @@ class ReceiveStockView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
 
 
 # =============================================================================
-# 7. Stock valuation (unchanged)
+# 7. Stock valuation
 # =============================================================================
 
 class StockValuationView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, TemplateView):
@@ -499,7 +528,10 @@ class StockValuationView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixi
         context = super().get_context_data(**kwargs)
         organization = self.get_organization()
         products = list(
-            Product.objects.filter(organization=organization).order_by("name")
+            Product.objects
+            .filter(organization=organization)
+            .select_related("unit")
+            .order_by("name")
         )
         total_retail = sum(p.retail_value for p in products)
         total_cost = sum(
@@ -582,7 +614,7 @@ class BarcodeScanProductView(LoginRequiredMixin, RoleRequiredMixin, Organization
 
 
 # =============================================================================
-# 10–11. Label + product CRUD (unchanged)
+# 10–11. Label + product CRUD
 # =============================================================================
 
 class ProductLabelView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin, DetailView):
@@ -595,12 +627,18 @@ class ProductLabelView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
 
 
 class ProductCreateView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
-                        SubscriptionWriteRequiredMixin, CreateView):
+                        SubscriptionWriteRequiredMixin, PlanLimitMixin, CreateView):
     model = Product
     form_class = ProductForm
     template_name = "sales/product_form.html"
     success_url = reverse_lazy("inventory_list")
     allowed_roles = ["owner", "stock_clerk"]
+    limit_resource = "products"
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["organization"] = self.get_organization()
+        return kwargs
 
     def form_valid(self, form):
         form.instance.organization = self.get_organization()
@@ -621,8 +659,179 @@ class ProductUpdateView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin
     def get_queryset(self):
         return super().get_queryset().filter(organization=self.get_organization())
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["organization"] = self.get_organization()
+        return kwargs
+
     def form_valid(self, form):
         messages.success(
             self.request, f"Product '{form.instance.name}' updated successfully.",
         )
         return super().form_valid(form)
+
+
+# =============================================================================
+# PRD-03 — Stock adjustments
+# =============================================================================
+
+class StockAdjustmentView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
+                          SubscriptionWriteRequiredMixin, FormView):
+    """
+    Record a stock adjustment (damaged, expired, count correction,
+    theft, wastage, other). The transaction is delegated to
+    `services.create_stock_adjustment()` so the view stays thin and the
+    logic is testable without an HTTP layer.
+    """
+
+    allowed_roles = ["owner", "stock_clerk"]
+    template_name = "sales/stock_adjustment_form.html"
+    form_class = StockAdjustmentForm
+    success_url = reverse_lazy("stock_adjustment_list")
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["organization"] = self.get_organization()
+        return kwargs
+
+    def form_valid(self, form):
+        try:
+            movement = services.create_stock_adjustment(
+                organization=self.get_organization(),
+                product=form.cleaned_data["product"],
+                quantity_delta=form.signed_quantity(),
+                reason=form.cleaned_data["reason"],
+                notes=form.cleaned_data.get("notes", ""),
+                user=self.request.user,
+            )
+        except services.StockAdjustmentError as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+
+        messages.success(
+            self.request,
+            f"Adjusted {movement.product.name} by {movement.quantity:+d}. "
+            f"New stock: {movement.product.stock_quantity}.",
+        )
+        return super().form_valid(form)
+
+
+class StockAdjustmentListView(LoginRequiredMixin, RoleRequiredMixin,
+                              OrganizationMixin, ListView):
+    """History of adjustment movements for this organization."""
+
+    template_name = "sales/stock_adjustment_list.html"
+    context_object_name = "adjustments"
+    paginate_by = 50
+    allowed_roles = ["owner", "stock_clerk", "accountant"]
+
+    def get_queryset(self):
+        return (
+            StockMovement.objects
+            .filter(
+                organization=self.get_organization(),
+                movement_type="adjustment",
+            )
+            .select_related("product", "adjusted_by")
+            .order_by("-created_at")
+        )
+
+
+# =============================================================================
+# PRD-07 — Import/export
+# =============================================================================
+
+class ProductImportView(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin,
+                        SubscriptionWriteRequiredMixin, View):
+    """
+    Two-step CSV import: upload → validate → commit.
+
+    If validation produces ANY error, nothing is committed; the user
+    sees every error at once so they can fix the file in one pass. If
+    validation succeeds, plan limits are verified for the parsed batch
+    and every row is committed inside one transaction (all-or-nothing).
+
+    A dry-run flag on the POST lets the user preview what would happen
+    without actually writing.
+    """
+
+    allowed_roles = ["owner", "stock_clerk"]
+    template_name = "sales/product_import.html"
+
+    def get(self, request):
+        form = ProductImportForm()
+        return render(request, self.template_name, {"form": form, "rows": None})
+
+    def post(self, request):
+        form = ProductImportForm(request.POST, request.FILES)
+        if not form.is_valid():
+            return render(request, self.template_name, {"form": form, "rows": None})
+
+        rows, errors = services.parse_products_csv(form.cleaned_data["file"].read())
+
+        if errors:
+            # Nothing written. Show every error at once.
+            return render(request, self.template_name, {
+                "form": form,
+                "errors": errors,
+                "rows": None,
+            })
+
+        # If the user clicked Preview, don't commit — show what would
+        # happen and let them submit again.
+        if request.POST.get("action") == "preview":
+            return render(request, self.template_name, {
+                "form": form,
+                "rows": rows,
+                "row_count": len(rows),
+                "errors": None,
+            })
+
+        # Check product plan capacity for the parsed rows before importing.
+        ok, message = check_limit(self.get_organization(), "products", adding=len(rows))
+        if not ok:
+            messages.error(request, message)
+            return render(request, self.template_name, {"form": form, "rows": None})
+
+        try:
+            created, updated, skipped = services.import_products(
+                organization=self.get_organization(),
+                rows=rows,
+            )
+        except Exception as exc:
+            # Any database error → roll back, show the failure.
+            messages.error(request, f"Import failed: {exc}")
+            return render(request, self.template_name, {"form": form, "rows": None})
+
+        # Record the completed CSV import in the audit trail.
+        record(
+            AuditAction.IMPORT,
+            request=request,
+            summary=f"Products CSV: {created} created, {updated} updated, {skipped} skipped",
+        )
+        messages.success(
+            request,
+            f"Import complete. Created {created}, updated {updated}, "
+            f"skipped {skipped}.",
+        )
+        return redirect("inventory_list")
+
+
+class ProductExportView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin,
+                        AuditedExportMixin, View):
+    """
+    Download the full product catalogue as CSV. Round-trip safe: a file
+    downloaded here can be edited in a spreadsheet and re-imported via
+    ProductImportView without losing any field.
+    """
+
+    audit_export_label = "Product catalogue (CSV)"
+    permission_required = "sales.view_product"
+
+    def get(self, request):
+        org = self.get_organization()
+        csv_content = services.export_products_csv(org)
+        response = HttpResponse(csv_content, content_type="text/csv; charset=utf-8")
+        filename = f"products_{org.pk}_{timezone.localdate().isoformat()}.csv"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
