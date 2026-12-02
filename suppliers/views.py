@@ -1,25 +1,20 @@
 """
-Supplier views — list, detail, create, edit, payments.
+Supplier views: list, detail, create, edit, payments.
 
-Multi-tenancy rule that applies everywhere here:
-    every ORM lookup that takes an ID from the request filters by the
-    current organization. `Supplier.objects.get(pk=...)` alone is a
-    cross-tenant bug — see the tenant-isolation test.
+Multi-tenancy: every lookup that takes an ID from the request is filtered
+by the current organization. Supplier.objects.get(pk=...) alone would be a
+cross-tenant bug.
 """
 from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
+from django.db import transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.urls import reverse_lazy
-from django.views.generic import (
-    CreateView,
-    DetailView,
-    ListView,
-    UpdateView,
-)
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from core.permissions import (
     OrganizationMixin,
@@ -31,17 +26,11 @@ from .forms import SupplierForm, SupplierPaymentForm
 from .models import Supplier, SupplierPayment
 
 
-# ---------------------------------------------------------------------------
-# Shared base
-# ---------------------------------------------------------------------------
-
 class SupplierMixin(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin):
     allowed_roles = ["owner", "accountant"]
 
     def get_queryset(self):
-        # Base queryset: all suppliers for this org, active AND inactive.
-        # The list view narrows this (hides inactive by default).
-        # Pickers in forms filter is_active=True on their own.
+        # Active AND inactive; list view narrows it, pickers filter on their own.
         return (
             Supplier.objects
             .filter(organization=self.get_organization())
@@ -50,7 +39,7 @@ class SupplierMixin(LoginRequiredMixin, RoleRequiredMixin, OrganizationMixin):
 
 
 # ---------------------------------------------------------------------------
-# Supplier list / detail / create / update
+# List / detail / create / update
 # ---------------------------------------------------------------------------
 
 class SupplierListView(SupplierMixin, ListView):
@@ -61,17 +50,13 @@ class SupplierListView(SupplierMixin, ListView):
     def get_queryset(self):
         qs = super().get_queryset()
 
-        # Inactive hidden by default; "?show=all" reveals them.
         if self.request.GET.get("show") != "all":
             qs = qs.filter(is_active=True)
 
-        # Free-text search across the fields users glance at.
         q = (self.request.GET.get("q") or "").strip()
         if q:
             qs = qs.filter(
-                Q(name__icontains=q)
-                | Q(phone__icontains=q)
-                | Q(email__icontains=q)
+                Q(name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q)
             )
         return qs
 
@@ -79,6 +64,11 @@ class SupplierListView(SupplierMixin, ListView):
         context = super().get_context_data(**kwargs)
         context["show_inactive"] = self.request.GET.get("show") == "all"
         context["search_query"] = (self.request.GET.get("q") or "").strip()
+        # Total you owe across this (unpaginated) result.
+        context["total_payable"] = (
+            self.object_list.filter(outstanding_balance__gt=0)
+            .aggregate(t=Sum("outstanding_balance"))["t"] or Decimal("0.00")
+        )
         return context
 
 
@@ -95,7 +85,7 @@ class SupplierDetailView(SupplierMixin, DetailView):
         return Supplier.objects.filter(organization=self.get_organization())
 
     def _paginate(self, queryset, param_name, per_page):
-        """Small helper so each section paginates independently."""
+        """Each section paginates independently."""
         paginator = Paginator(queryset, per_page)
         page = self.request.GET.get(param_name, 1)
         try:
@@ -107,75 +97,49 @@ class SupplierDetailView(SupplierMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        supplier = self.object
 
         purchases_qs = (
-            self.object.stock_movements
-            .filter(movement_type="purchase")
-            .select_related("product")
-            .order_by("-created_at")
+            supplier.stock_movements.filter(movement_type="purchase")
+            .select_related("product").order_by("-created_at")
         )
-        expenses_qs = (
-            self.object.expenses
-            .select_related("category")
-            .order_by("-date", "-id")
-        )
-        payments_qs = (
-            self.object.payments
-            .order_by("-date", "-id")
-        )
+        expenses_qs = supplier.expenses.select_related("category").order_by("-date", "-id")
+        payments_qs = supplier.payments.order_by("-date", "-id")
 
-        context["purchases"] = self._paginate(
-            purchases_qs, "purchases_page", self.PURCHASES_PER_PAGE,
-        )
-        context["expenses"] = self._paginate(
-            expenses_qs, "expenses_page", self.EXPENSES_PER_PAGE,
-        )
-        context["payments"] = self._paginate(
-            payments_qs, "payments_page", self.PAYMENTS_PER_PAGE,
-        )
+        context["purchases"] = self._paginate(purchases_qs, "purchases_page", self.PURCHASES_PER_PAGE)
+        context["expenses"] = self._paginate(expenses_qs, "expenses_page", self.EXPENSES_PER_PAGE)
+        context["payments"] = self._paginate(payments_qs, "payments_page", self.PAYMENTS_PER_PAGE)
 
-        # Totals are computed in SQL over the FULL queryset (not just
-        # the current page) so the strip at the top of the page keeps
-        # reflecting the whole history.
-        #
-        # IMPORTANT: these expressions must match
-        # Supplier.update_balance() EXACTLY, or the detail page's
-        # "Total billed" and the "You owe" figure will disagree.
+        # Totals over the FULL history (not the current page). These must
+        # match Supplier.calculate_balance() exactly.
         line_cost = Coalesce(
-            F("unit_cost"),
-            F("product__cost_price"),
+            F("unit_cost"), F("product__cost_price"),
             output_field=DecimalField(max_digits=12, decimal_places=2),
         )
-        stock_total = (
-            purchases_qs.aggregate(
-                total=Sum(ExpressionWrapper(
-                    F("quantity") * line_cost,
-                    output_field=DecimalField(max_digits=14, decimal_places=2),
-                ))
-            )["total"]
-            or Decimal("0.00")
-        )
-        # Same filter update_balance() uses: only on_credit expenses
-        # count as owed. Cash-paid expenses belong to the cash report,
-        # not to this supplier's balance.
+        stock_total = purchases_qs.aggregate(t=Sum(ExpressionWrapper(
+            F("quantity") * line_cost,
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )))["t"] or Decimal("0.00")
         expense_total = (
-            expenses_qs.filter(on_credit=True)
-            .aggregate(total=Sum("amount"))["total"]
+            expenses_qs.filter(on_credit=True).aggregate(t=Sum("amount"))["t"]
             or Decimal("0.00")
         )
-        payments_total = (
-            payments_qs.aggregate(total=Sum("amount"))["total"]
-            or Decimal("0.00")
-        )
+        payments_total = payments_qs.aggregate(t=Sum("amount"))["t"] or Decimal("0.00")
 
         context["stock_total"] = stock_total
         context["expense_total"] = expense_total
         context["payments_total"] = payments_total
         context["combined_total"] = stock_total + expense_total
 
-        # True when outstanding_balance < 0 — the UI labels it
-        # "You have credit with this supplier" instead of "You owe".
-        context["is_credit"] = self.object.outstanding_balance < 0
+        # Free self-check: the figures above already give the true balance.
+        # If the cached number disagrees, the page can warn instead of
+        # showing a wrong "You owe".
+        computed = supplier.opening_balance + stock_total + expense_total - payments_total
+        context["computed_balance"] = computed
+        context["balance_mismatch"] = computed != supplier.outstanding_balance
+
+        # Negative balance = we hold credit with this supplier.
+        context["is_credit"] = supplier.outstanding_balance < 0
         return context
 
 
@@ -190,16 +154,12 @@ class SupplierCreateView(SupplierMixin, SubscriptionWriteRequiredMixin, CreateVi
         kwargs["organization"] = self.get_organization()
         return kwargs
 
+    @transaction.atomic
     def form_valid(self, form):
         form.instance.organization = self.get_organization()
         response = super().form_valid(form)
-        # Push any opening_balance through update_balance() so the
-        # balance the owner sees immediately includes it, without
-        # needing a signal on Supplier itself.
-        self.object.update_balance()
-        messages.success(
-            self.request, f'Supplier "{form.instance.name}" added.',
-        )
+        self.object.update_balance()  # opening balance shows immediately
+        messages.success(self.request, f'Supplier "{self.object.name}" added.')
         return response
 
 
@@ -209,8 +169,7 @@ class SupplierUpdateView(SupplierMixin, SubscriptionWriteRequiredMixin, UpdateVi
     template_name = "suppliers/supplier_form.html"
 
     def get_queryset(self):
-        # Intentionally NOT filtering is_active — an inactive supplier
-        # is still editable (that's where reactivation happens).
+        # Inactive suppliers stay editable: that is where reactivation happens.
         return Supplier.objects.filter(organization=self.get_organization())
 
     def get_form_kwargs(self):
@@ -221,19 +180,16 @@ class SupplierUpdateView(SupplierMixin, SubscriptionWriteRequiredMixin, UpdateVi
     def get_success_url(self):
         return reverse_lazy("supplier_detail", kwargs={"pk": self.object.pk})
 
+    @transaction.atomic
     def form_valid(self, form):
         response = super().form_valid(form)
-        # A changed opening_balance must flow into the running total
-        # right away.
-        self.object.update_balance()
-        messages.success(
-            self.request, f'Supplier "{form.instance.name}" updated.',
-        )
+        self.object.update_balance()  # a changed opening balance flows through
+        messages.success(self.request, f'Supplier "{self.object.name}" updated.')
         return response
 
 
 # ---------------------------------------------------------------------------
-# Supplier payments
+# Payments
 # ---------------------------------------------------------------------------
 
 class SupplierPaymentListView(SupplierMixin, ListView):
@@ -249,27 +205,19 @@ class SupplierPaymentListView(SupplierMixin, ListView):
             .order_by("-date", "-id")
         )
 
-        # ?supplier=<pk> filters the ledger to one supplier — the
-        # counterpart to the "Record Payment" deep link on the detail
-        # page.
         supplier_id = self.request.GET.get("supplier")
         if supplier_id and supplier_id.isdigit():
             qs = qs.filter(supplier_id=supplier_id)
 
-        # Free-text search over reference and supplier name.
         q = (self.request.GET.get("q") or "").strip()
         if q:
-            qs = qs.filter(
-                Q(supplier__name__icontains=q) | Q(reference__icontains=q)
-            )
+            qs = qs.filter(Q(supplier__name__icontains=q) | Q(reference__icontains=q))
         return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["all_suppliers"] = (
-            Supplier.objects
-            .filter(organization=self.get_organization())
-            .order_by("name")
+            Supplier.objects.filter(organization=self.get_organization()).order_by("name")
         )
         context["current_supplier"] = self.request.GET.get("supplier", "")
         context["search_query"] = (self.request.GET.get("q") or "").strip()
@@ -293,21 +241,23 @@ class SupplierPaymentCreateView(SupplierMixin, SubscriptionWriteRequiredMixin, C
             initial["supplier"] = supplier_id
         return initial
 
+    @transaction.atomic
     def form_valid(self, form):
         form.instance.organization = self.get_organization()
         form.instance.created_by = self.request.user
+        response = super().form_valid(form)
 
-        # Informational nudge — an overpayment is allowed (refunds and
-        # prepayments are real). The supplier's balance going negative
-        # means you have credit, and the detail page labels it as such.
-        supplier = form.instance.supplier
-        amount = form.instance.amount
-        if supplier.outstanding_balance >= 0 and amount > supplier.outstanding_balance:
+        # Recompute now (loudly, inside this transaction) and judge the
+        # AFTER balance. The old code compared against a stale pre-save
+        # value. Overpaying is allowed (prepayments and refunds are real).
+        supplier = self.object.supplier
+        balance = supplier.update_balance()
+        if balance < 0:
             messages.info(
                 self.request,
-                f"Payment recorded. {supplier.name}'s balance is now in credit "
-                f"(you've paid more than was owed).",
+                f"Payment recorded. You now have MK{abs(balance):,.2f} credit with "
+                f"{supplier.name} (you paid more than was owed).",
             )
         else:
             messages.success(self.request, "Payment recorded.")
-        return super().form_valid(form)
+        return response
