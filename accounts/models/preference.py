@@ -109,6 +109,11 @@ class NotificationPreference(models.Model):
     # Channels
     push_notifications = models.BooleanField(default=True)
     email_notifications = models.BooleanField(default=False)
+    
+    daily_sales_summary = models.BooleanField(default=True)
+    sale_alerts = models.BooleanField(
+        default=True, help_text="A notice whenever a staff member records a sale (owners).",
+    )
 
     def __str__(self):
         return f"{self.user.username} notification settings"
