@@ -1,188 +1,391 @@
 {% extends "base/base.html" %}
+{% block title %}New Sale — ChumaFlow{% endblock %}
 {% block page_title %}New Sale{% endblock %}
 
-{% block content %}
+{% block extra_css %}
 <style>
-  /* Mobile enhancements (unchanged from previous version). */
+  .cf-sale-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+  }
+
+  .cf-sale-section-title {
+    font-family: "Nunito", sans-serif;
+    font-weight: 700;
+    font-size: 1rem;
+    color: var(--text-heading);
+    margin: 0;
+  }
+
+  .cf-sale-search-box {
+    position: relative;
+  }
+
+  .cf-sale-search-box > i {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .cf-sale-search-box .form-control {
+    padding-left: 38px;
+    min-height: 46px;
+    font-size: 16px;
+    border-radius: 11px;
+    border: 1.5px solid var(--border-color);
+    background: var(--bg-surface-alt);
+    color: var(--text-heading);
+  }
+
+  .cf-sale-search-box .form-control:focus {
+    background: var(--bg-surface);
+    border-color: var(--cf-flow-teal);
+    box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.16);
+  }
+
+  .cf-sale-control {
+    min-height: 44px;
+    font-size: 16px;
+    border-radius: 10px;
+    border: 1.5px solid var(--border-color);
+    background: var(--bg-surface-alt);
+    color: var(--text-heading);
+  }
+
+  .cf-sale-control:focus {
+    background: var(--bg-surface);
+    border-color: var(--cf-flow-teal);
+    box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.16);
+  }
+
+  .cf-sale-control:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .cf-add-row-btn {
+    min-height: 48px;
+    border-radius: 12px;
+    border: 1.75px dashed var(--cf-flow-teal);
+    background: transparent;
+    color: var(--cf-flow-teal-dark);
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.16s ease;
+  }
+
+  [data-theme="dark"] .cf-add-row-btn {
+    color: #6CE0DC;
+  }
+
+  .cf-add-row-btn:hover {
+    background: var(--cf-flow-teal-soft);
+    border-style: solid;
+  }
+
+  [data-theme="dark"] .cf-add-row-btn:hover {
+    background: rgba(18, 165, 160, 0.16);
+  }
+
+  .cf-sale-summary-box {
+    background: var(--bg-surface-alt);
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+
+  .cf-sale-complete-btn {
+    min-height: 52px;
+    font-size: 1.05rem;
+    font-weight: 700;
+    border-radius: 12px;
+  }
+
   @media (max-width: 767.98px) {
-    body:has(#sale-form) #main { padding-bottom: 260px !important; }
+    body:has(#sale-form) .cf-main,
+    body:has(#sale-form) #main {
+      padding-bottom: 240px !important;
+    }
+
     .sale-search-sticky {
-      position: sticky; top: 60px; z-index: 1020;
+      position: sticky;
+      top: var(--cf-header-h, 56px);
+      z-index: 1020;
       background: var(--bg-surface);
-      padding-top: 10px; padding-bottom: 10px;
-      margin-top: -10px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border-color);
-      box-shadow: 0 4px 12px -10px rgba(0,0,0,0.1);
+      border-radius: 16px 16px 0 0;
+      box-shadow: 0 4px 12px -10px rgba(10, 47, 53, 0.18);
     }
+
+    .sale-item-row,
     .item-row {
-      display: flex !important; flex-wrap: wrap;
-      gap: 10px !important; padding: 12px !important;
-      background: var(--bg-surface) !important;
+      display: flex !important;
+      flex-wrap: wrap;
+      gap: 10px !important;
+      padding: 12px !important;
+      background: var(--bg-surface-alt) !important;
       border: 1px solid var(--border-color) !important;
-      border-radius: 8px;
+      border-radius: 12px;
     }
-    .item-row > div:first-child { flex: 1 0 100%; }
-    .item-row > .input-group { flex: 1; width: auto !important; }
+
+    .sale-item-row > div:first-child,
+    .item-row > div:first-child {
+      flex: 1 0 100%;
+    }
+
+    .sale-item-row > .input-group,
+    .item-row > .input-group {
+      flex: 1;
+      width: auto !important;
+    }
+
+    .sale-item-row > button,
     .item-row > button {
-      width: 44px; flex: 0 0 44px; height: auto;
-      display: flex; align-items: center; justify-content: center;
+      width: 44px;
+      flex: 0 0 44px;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
+
     .cf-sale-actions {
-      position: fixed !important; bottom: 0 !important;
-      left: 0; right: 0;
+      position: fixed !important;
+      bottom: calc(var(--cf-bottom-nav-h, 66px) + env(safe-area-inset-bottom)) !important;
+      left: 0;
+      right: 0;
       background: var(--bg-surface) !important;
-      border-top: 1px solid var(--border-color);
-      box-shadow: 0 -4px 24px rgba(10, 47, 53, 0.08);
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom)) !important;
-      z-index: 1030;
+      border-top: 1.5px solid var(--border-color);
+      box-shadow: 0 -8px 24px rgba(10, 47, 53, 0.14);
+      padding: 10px 14px 12px !important;
+      z-index: 1027;
       border-radius: 16px 16px 0 0;
       margin: 0 !important;
     }
-    .cf-sale-actions .card-body { padding: 0 !important; }
+
+    .cf-sale-actions .cf-mobile-secondary-fields {
+      display: none;
+    }
+
+    .cf-sale-actions.is-expanded .cf-mobile-secondary-fields {
+      display: block;
+      margin-bottom: 10px;
+    }
   }
 </style>
+{% endblock %}
 
-<form id="sale-form" hx-post="{% url 'create_sale' %}" hx-target="#result" hx-swap="innerHTML" hx-indicator="#submit-indicator">
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">New Sale</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Select products, set payment details, and record the sale with automatic stock updates.
+    </p>
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <a href="{% url 'sale_list' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-receipt"></i>
+      <span>Sales History</span>
+    </a>
+    <a href="{% url 'home' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-arrow-left"></i>
+      <span>Dashboard</span>
+    </a>
+  </div>
+</div>
+
+<form id="sale-form"
+      action="{% url 'create_sale' %}"
+      method="post"
+      hx-post="{% url 'create_sale' %}"
+      hx-target="#result"
+      hx-swap="innerHTML"
+      hx-indicator="#submit-indicator">
   {% csrf_token %}
 
   {# Idempotency: echoed back on POST. A double-tap yields one sale. #}
   <input type="hidden" name="submission_token" value="{{ submission_token }}">
 
-  <div id="recalc-trigger"
-       hx-post="{% url 'calculate_totals' %}"
-       hx-trigger="recalc from:body"
-       hx-include="closest form"
-       hx-target="#grand-total-wrapper"
-       hx-swap="outerHTML"></div>
-
-  <div class="row g-4">
-    <!-- LEFT: items -->
+  <div class="row g-3 g-lg-4">
+    <!-- LEFT: Line items & product search -->
     <div class="col-lg-7">
-      <div class="card shadow-sm border-0">
+      <div class="cf-sale-card">
         <div class="card-body p-0 p-md-4">
-          <div class="sale-search-sticky px-3 px-md-0">
+          <div class="sale-search-sticky px-3 px-md-0 pt-3 pt-md-0">
             <div class="d-flex gap-2 mb-2">
-              <div class="flex-grow-1 search-field">
-                <i class="bi bi-search text-muted"></i>
-                <input type="text" id="product-search" class="form-control"
-                       placeholder="Search product name…" autocomplete="off"
-                       style="font-size: 16px; min-height: 48px;">
+              <div class="flex-grow-1 cf-sale-search-box">
+                <i class="bi bi-search"></i>
+                <input type="text"
+                       id="product-search"
+                       class="form-control"
+                       placeholder="Filter products by name…"
+                       autocomplete="off"
+                       aria-label="Filter products by name">
               </div>
               {% if barcode_enabled %}
-                <button type="button" class="btn btn-outline-primary" id="scan-btn" style="min-width: 48px; height: 48px;">
+                <button type="button"
+                        class="btn-cf-outline"
+                        id="scan-btn"
+                        style="min-width: 46px; height: 46px; padding: 0 12px;"
+                        title="Scan barcode with camera"
+                        aria-label="Scan barcode with camera">
                   <i class="bi bi-upc-scan fs-5"></i>
                 </button>
               {% endif %}
             </div>
+
             {% if barcode_enabled %}
-              <div class="mb-2">
-                <input type="text" id="barcode-input" class="form-control"
+              <div class="mb-2 cf-sale-search-box">
+                <i class="bi bi-upc"></i>
+                <input type="text"
+                       id="barcode-input"
+                       class="form-control"
                        placeholder="Scan or type barcode…"
                        hx-get="{% url 'barcode_scan' %}"
                        hx-trigger="change"
                        hx-target="#items"
                        hx-swap="beforeend"
                        hx-include="this"
-                       style="font-size: 16px; min-height: 44px;">
+                       style="min-height: 42px;">
               </div>
-              <div id="scanner-container" style="display:none; max-width: 400px; margin: 0 auto 15px;"></div>
+              <div id="scanner-container" style="display: none; max-width: 400px; margin: 0 auto 12px;"></div>
             {% endif %}
           </div>
 
-          <div class="px-3 px-md-0 mt-3">
-            <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
-              <h5 class="card-title mb-0">Items</h5>
-              <span class="badge bg-primary rounded-pill" id="item-count">1</span>
+          <div class="px-3 px-md-0 pb-3 pb-md-0 mt-2 mt-md-3">
+            <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3"
+                 style="border-color: var(--border-color) !important;">
+              <h2 class="cf-sale-section-title">Sale Items</h2>
+              <span class="cf-pill neutral tabular-nums" id="item-count">1 item</span>
             </div>
 
             <div id="items" class="d-flex flex-column gap-3">
               {% include "sales/_item_row.html" %}
             </div>
 
-            <button type="button" class="btn btn-outline-primary w-100 mt-4"
-                    hx-get="{% url 'add_item_row' %}"
-                    hx-target="#items"
-                    hx-swap="beforeend"
-                    style="min-height: 48px; border-style: dashed; border-width: 2px;">
-              <i class="bi bi-plus-lg me-1"></i> Add Product
+            <button type="button"
+                    id="add-product-row-btn"
+                    class="cf-add-row-btn w-100 mt-3"
+                    data-add-row-url="{% url 'add_item_row' %}">
+              <i class="bi bi-plus-lg"></i>
+              <span>Add Product Row</span>
             </button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- RIGHT: customer, payment, amount paid, due date -->
+    <!-- RIGHT: Customer, payment, amount paid, due date & checkout -->
     <div class="col-lg-5">
-      <div class="card shadow-sm border-0 h-100 cf-sale-actions">
+      <div class="cf-sale-card h-100 cf-sale-actions" id="saleActionsCard">
         <div class="card-body d-flex flex-column p-3 p-md-4">
 
-          <!-- Customer + method -->
-          <div class="row g-2 mb-3 mb-md-0">
-            <div class="col-6 col-md-12 mb-md-3">
-              <label for="customer" class="form-label small fw-semibold mb-1">
-                <i class="bi bi-person me-1 text-primary"></i> Customer
-              </label>
-              <select name="customer" id="customer" class="form-select" style="min-height: 44px; font-size: 16px;">
-                <option value="">Walk-in</option>
-                {% for c in customers %}
-                  <option value="{{ c.id }}">{{ c.name }}</option>
-                {% endfor %}
-              </select>
-            </div>
-
-            <div class="col-6 col-md-12 mb-md-3">
-              <label for="payment_method" class="form-label small fw-semibold mb-1">
-                <i class="bi bi-credit-card me-1 text-primary"></i> Payment method
-              </label>
-              <select name="payment_method" id="payment_method" class="form-select" style="min-height: 44px; font-size: 16px;">
-                <option value="cash">Cash</option>
-                <option value="airtel_money">Airtel Money</option>
-                <option value="tnm_mpamba">TNM Mpamba</option>
-                <option value="bank">Bank Transfer</option>
-                <option value="credit">Credit (nothing paid now)</option>
-              </select>
-            </div>
+          <div class="d-flex d-md-none justify-content-between align-items-center mb-2">
+            <span class="small fw-bold" style="color: var(--text-heading);">Checkout Details</span>
+            <button type="button"
+                    class="btn-cf-outline btn-cf-sm"
+                    id="toggleMobileCheckout"
+                    aria-expanded="false">
+              <i class="bi bi-sliders"></i>
+              <span>Payment & Customer</span>
+            </button>
           </div>
 
-          <!-- Amount paid + due date -->
-          <div class="row g-2 mb-3">
-            <div class="col-6">
-              <label for="amount_paid" class="form-label small fw-semibold mb-1">
-                <i class="bi bi-cash-coin me-1 text-primary"></i> Amount paid now
-              </label>
-              <input type="number" name="amount_paid" id="amount_paid"
-                     step="0.01" min="0" placeholder="Full amount"
-                     class="form-control" style="min-height: 44px; font-size: 16px;">
-              <div class="form-text small">
-                Leave blank to record a fully paid sale. Type a lower
-                figure to record a partial payment.
+          <div class="cf-mobile-secondary-fields">
+            <div class="row g-2 mb-3">
+              <div class="col-6 col-md-12">
+                <label for="customer" class="form-label small fw-bold mb-1">
+                  <i class="bi bi-person me-1" style="color: var(--cf-flow-teal);"></i> Customer
+                </label>
+                <select name="customer" id="customer" class="form-select cf-sale-control">
+                  <option value="">Walk-in</option>
+                  {% for c in customers %}
+                    <option value="{{ c.id }}">{{ c.name }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <div class="col-6 col-md-12">
+                <label for="payment_method" class="form-label small fw-bold mb-1">
+                  <i class="bi bi-credit-card me-1" style="color: var(--cf-flow-teal);"></i> Payment method
+                </label>
+                <select name="payment_method" id="payment_method" class="form-select cf-sale-control">
+                  <option value="cash">Cash</option>
+                  <option value="airtel_money">Airtel Money</option>
+                  <option value="tnm_mpamba">TNM Mpamba</option>
+                  <option value="bank">Bank Transfer</option>
+                  <option value="credit">Credit (nothing paid now)</option>
+                </select>
               </div>
             </div>
-            <div class="col-6">
-              <label for="due_date" class="form-label small fw-semibold mb-1">
-                <i class="bi bi-calendar me-1 text-primary"></i> Due date
-              </label>
-              <input type="date" name="due_date" id="due_date"
-                     class="form-control" style="min-height: 44px; font-size: 16px;">
-              <div class="form-text small">
-                Optional. Used in the debt-ageing report.
+
+            <div class="row g-2 mb-3">
+              <div class="col-6">
+                <label for="amount_paid" class="form-label small fw-bold mb-1">
+                  <i class="bi bi-cash-coin me-1" style="color: var(--cf-flow-teal);"></i> Amount paid now
+                </label>
+                <input type="number"
+                       name="amount_paid"
+                       id="amount_paid"
+                       step="0.01"
+                       min="0"
+                       placeholder="Full amount"
+                       class="form-control cf-sale-control tabular-nums">
+                <div class="form-text small" id="amountPaidHelp" style="color: var(--text-muted);">
+                  Blank = full payment. Lower amount = partial credit.
+                </div>
+              </div>
+
+              <div class="col-6">
+                <label for="due_date" class="form-label small fw-bold mb-1">
+                  <i class="bi bi-calendar me-1" style="color: var(--cf-flow-teal);"></i> Due date
+                </label>
+                <input type="date"
+                       name="due_date"
+                       id="due_date"
+                       class="form-control cf-sale-control tabular-nums">
+                <div class="form-text small" style="color: var(--text-muted);">
+                  Optional. Used for debt ageing.
+                </div>
               </div>
             </div>
           </div>
 
           <!-- Totals + submit -->
-          <div class="mt-auto pt-3 border-top">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-              <span class="text-muted small text-uppercase fw-semibold" style="letter-spacing: 0.6px;">Total</span>
+          <div class="mt-auto pt-md-3 border-top-md" style="border-color: var(--border-color) !important;">
+            <div class="cf-sale-summary-box d-flex justify-content-between align-items-center mb-3">
+              <div>
+                <div class="text-uppercase fw-bold small" style="letter-spacing: 0.6px; color: var(--text-muted);">
+                  Total Due
+                </div>
+                <div class="small" id="paymentStatusHint" style="color: var(--text-muted);">
+                  Paid in full on completion
+                </div>
+              </div>
               <div id="grand-total-wrapper-container">
                 {% include "sales/_grand_total.html" with total=0 %}
               </div>
             </div>
 
-            <button type="submit" class="btn btn-primary w-100" id="complete-sale-btn"
-                    style="min-height: 52px; font-size: 18px; font-weight: 600;">
-              <span id="submit-indicator" class="spinner-border spinner-border-sm d-none me-2" role="status" aria-hidden="true"></span>
-              <i class="bi bi-check2-circle me-2 fs-5"></i> Complete Sale
+            <button type="submit"
+                    class="btn-cf-primary cf-sale-complete-btn w-100"
+                    id="complete-sale-btn">
+              <span id="submit-indicator"
+                    class="spinner-border spinner-border-sm d-none"
+                    role="status"
+                    aria-hidden="true"></span>
+              <i class="bi bi-check2-circle fs-5"></i>
+              <span>Complete Sale</span>
             </button>
           </div>
         </div>
@@ -194,84 +397,348 @@
 <div id="result" class="mt-4 mb-5"></div>
 
 <script>
-  // Product search filter.
-  document.addEventListener("input", function (e) {
-    if (e.target.id !== "product-search") return;
-    var q = e.target.value.trim().toLowerCase();
-    document.querySelectorAll("select.product-select option").forEach(function (opt) {
-      if (!opt.value) return;
-      opt.hidden = q.length > 0 && opt.textContent.toLowerCase().indexOf(q) === -1;
-    });
-  });
-
-  // Stepper buttons.
-  document.addEventListener('click', function (e) {
-    const btn = e.target.closest('.stepper-btn');
-    if (!btn) return;
-    const input = btn.closest('.input-group').querySelector('input[type="number"]');
-    if (!input) return;
-    let val = parseInt(input.value) || 1;
-    val += parseInt(btn.dataset.step) || 0;
-    if (val < 1) val = 1;
-    input.value = val;
-    input.dispatchEvent(new Event('change'));
-  });
-
-  // Spinner / disable button during submit.
-  document.body.addEventListener('htmx:beforeRequest', function (evt) {
-    if (evt.detail.elt.id === 'sale-form' && evt.detail.target.id === 'result') {
-      document.getElementById('submit-indicator').classList.remove('d-none');
-      document.getElementById('complete-sale-btn').disabled = true;
-    }
-  });
-  document.body.addEventListener('htmx:afterRequest', function (evt) {
-    if (evt.detail.elt.id === 'sale-form' && evt.detail.target.id === 'result') {
-      document.getElementById('submit-indicator').classList.add('d-none');
-      document.getElementById('complete-sale-btn').disabled = false;
-    }
-  });
-
-  // Barcode scanning.
   (function () {
-    let html5QrCode = null;
-    const scanBtn = document.getElementById('scan-btn');
-    if (!scanBtn) return;
-    scanBtn.addEventListener('click', function () {
-      const container = document.getElementById('scanner-container');
-      if (container.style.display === 'none') {
-        container.style.display = 'block';
-        html5QrCode = new Html5Qrcode("scanner-container");
-        html5QrCode.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 250, height: 150 } },
-          onScanSuccess
-        ).catch(err => alert('Camera not available: ' + err));
-      } else {
-        html5QrCode.stop().then(() => {
-          container.style.display = 'none';
-          html5QrCode.clear();
+    "use strict";
+
+    var formEl = document.getElementById("sale-form");
+    var itemsContainer = document.getElementById("items");
+    var totalContainer = document.getElementById("grand-total-wrapper-container");
+    var addRowBtn = document.getElementById("add-product-row-btn");
+    var isAddingRow = false;
+
+    function getCsrfToken() {
+      var tokenInput = formEl ? formEl.querySelector('input[name="csrfmiddlewaretoken"]') : null;
+      return tokenInput ? tokenInput.value : "";
+    }
+
+    function getItemRows() {
+      if (!itemsContainer) return [];
+      return Array.from(itemsContainer.querySelectorAll(".sale-item-row, .item-row"));
+    }
+
+    function hasSelectedLineItem() {
+      if (!formEl) return false;
+      var selects = formEl.querySelectorAll("select.sale-product-select, select.product-select, select[name='product']");
+      for (var i = 0; i < selects.length; i++) {
+        if (selects[i].value && selects[i].value.trim() !== "") {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function recalculateTotals() {
+      if (!formEl || !totalContainer) return;
+
+      if (!hasSelectedLineItem()) {
+        totalContainer.innerHTML = '<span id="grand-total-wrapper" class="fw-bold fs-5 tabular-nums">MK0.00</span>';
+        return;
+      }
+
+      var formData = new FormData(formEl);
+      fetch("{% url 'calculate_totals' %}", {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+          "X-Requested-With": "XMLHttpRequest"
+        },
+        body: formData
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error("Failed to calculate total");
+          return resp.text();
+        })
+        .then(function (html) {
+          totalContainer.innerHTML = html;
+          if (window.htmx && typeof window.htmx.process === "function") {
+            window.htmx.process(totalContainer);
+          }
+        })
+        .catch(function () {
+          // Keep existing display if request fails
         });
+    }
+
+    function updateItemCount() {
+      var count = getItemRows().length;
+      var badge = document.getElementById("item-count");
+      if (badge) {
+        badge.textContent = count + (count === 1 ? " item" : " items");
+      }
+    }
+
+    function applyProductFilter() {
+      var searchEl = document.getElementById("product-search");
+      if (!searchEl) return;
+      var q = searchEl.value.trim().toLowerCase();
+      document.querySelectorAll("select.sale-product-select option, select.product-select option, select[name='product'] option").forEach(function (opt) {
+        if (!opt.value) return;
+        opt.hidden = q.length > 0 && opt.textContent.toLowerCase().indexOf(q) === -1;
+      });
+    }
+
+    function appendNewItemRow() {
+      if (!addRowBtn || !itemsContainer || isAddingRow) return;
+      var url = addRowBtn.getAttribute("data-add-row-url");
+      if (!url) return;
+
+      isAddingRow = true;
+      addRowBtn.disabled = true;
+
+      fetch(url, {
+        method: "GET",
+        headers: {
+          "X-Requested-With": "XMLHttpRequest"
+        }
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error("Failed to add row (" + resp.status + ")");
+          return resp.text();
+        })
+        .then(function (html) {
+          var temp = document.createElement("div");
+          temp.innerHTML = html.trim();
+          var appended = [];
+          while (temp.firstElementChild) {
+            var child = temp.firstElementChild;
+            itemsContainer.appendChild(child);
+            appended.push(child);
+          }
+          appended.forEach(function (node) {
+            if (window.htmx && typeof window.htmx.process === "function") {
+              window.htmx.process(node);
+            }
+          });
+          applyProductFilter();
+          updateItemCount();
+          recalculateTotals();
+        })
+        .catch(function (err) {
+          console.error("[record_sale] Add row failed:", err);
+        })
+        .finally(function () {
+          isAddingRow = false;
+          addRowBtn.disabled = false;
+        });
+    }
+
+    function syncPaymentMode() {
+      var methodEl = document.getElementById("payment_method");
+      var amountEl = document.getElementById("amount_paid");
+      var hintEl = document.getElementById("paymentStatusHint");
+      var helpEl = document.getElementById("amountPaidHelp");
+      if (!methodEl || !amountEl) return;
+
+      if (methodEl.value === "credit") {
+        amountEl.value = "";
+        amountEl.disabled = true;
+        if (helpEl) helpEl.textContent = "Disabled for Credit — full balance goes to customer debt.";
+        if (hintEl) hintEl.textContent = "Recorded as credit balance";
+      } else {
+        amountEl.disabled = false;
+        if (helpEl) helpEl.textContent = "Blank = full payment. Lower amount = partial credit.";
+        if (hintEl) {
+          hintEl.textContent = amountEl.value.trim() !== ""
+            ? "Partial payment entered"
+            : "Paid in full on completion";
+        }
+      }
+    }
+
+    // Filter product select options by search input
+    document.addEventListener("input", function (e) {
+      if (e.target.id === "product-search") {
+        applyProductFilter();
+      }
+      if (e.target.id === "amount_paid") {
+        syncPaymentMode();
       }
     });
-    function onScanSuccess(decodedText) {
-      htmx.ajax('POST', "{% url 'barcode_scan' %}", {
-        values: { barcode: decodedText }, target: '#items', swap: 'beforeend',
-      });
-      html5QrCode.stop().then(() => {
-        document.getElementById('scanner-container').style.display = 'none';
-        html5QrCode.clear();
+
+    // Recalculate when product selection or quantity changes
+    document.addEventListener("change", function (e) {
+      if (e.target.id === "payment_method") {
+        syncPaymentMode();
+      }
+      if (
+        e.target.matches("select.sale-product-select, select.product-select, select[name='product'], input[name='quantity'], input.sale-qty-input") ||
+        e.target.closest(".sale-item-row, .item-row")
+      ) {
+        recalculateTotals();
+      }
+    });
+
+    // Add row button, row removal, quantity steppers & mobile checkout toggle
+    document.addEventListener("click", function (e) {
+      var addBtn = e.target.closest("#add-product-row-btn");
+      if (addBtn) {
+        e.preventDefault();
+        appendNewItemRow();
+        return;
+      }
+
+      var removeBtn = e.target.closest(".sale-item-row button, .item-row button");
+      if (removeBtn && !removeBtn.classList.contains("stepper-btn")) {
+        var row = removeBtn.closest(".sale-item-row, .item-row");
+        if (row && getItemRows().length > 1) {
+          row.remove();
+          updateItemCount();
+          recalculateTotals();
+        } else if (row) {
+          var sel = row.querySelector("select");
+          var qty = row.querySelector('input[type="number"]');
+          if (sel) sel.value = "";
+          if (qty) qty.value = 1;
+          recalculateTotals();
+        }
+        return;
+      }
+
+      var toggleBtn = e.target.closest("#toggleMobileCheckout");
+      if (toggleBtn) {
+        var card = document.getElementById("saleActionsCard");
+        if (card) {
+          var expanded = card.classList.toggle("is-expanded");
+          toggleBtn.setAttribute("aria-expanded", String(expanded));
+        }
+        return;
+      }
+
+      var btn = e.target.closest(".stepper-btn");
+      if (!btn) return;
+      var inputGroup = btn.closest(".input-group");
+      var input = inputGroup ? inputGroup.querySelector('input[type="number"]') : null;
+      if (!input) return;
+      var val = parseInt(input.value, 10) || 1;
+      val += parseInt(btn.dataset.step, 10) || 0;
+      if (val < 1) val = 1;
+      input.value = val;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    // Form submit handling (works with or without HTMX)
+    if (formEl) {
+      formEl.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var submitBtn = document.getElementById("complete-sale-btn");
+        var indicator = document.getElementById("submit-indicator");
+
+        if (indicator) indicator.classList.remove("d-none");
+        if (submitBtn) submitBtn.disabled = true;
+
+        fetch(formEl.action, {
+          method: "POST",
+          headers: {
+            "X-CSRFToken": getCsrfToken(),
+            "HX-Request": "true",
+            "X-Requested-With": "XMLHttpRequest"
+          },
+          body: new FormData(formEl)
+        })
+          .then(function (resp) {
+            var redirectUrl = resp.headers.get("HX-Redirect");
+            if (redirectUrl) {
+              window.location.href = redirectUrl;
+              return null;
+            }
+            if (resp.redirected) {
+              window.location.href = resp.url;
+              return null;
+            }
+            return resp.text();
+          })
+          .then(function (html) {
+            if (typeof html === "string") {
+              var resultEl = document.getElementById("result");
+              if (resultEl) {
+                resultEl.innerHTML = html;
+                if (window.htmx && typeof window.htmx.process === "function") {
+                  window.htmx.process(resultEl);
+                }
+              }
+            }
+          })
+          .catch(function (err) {
+            console.error("[record_sale] Submit failed:", err);
+          })
+          .finally(function () {
+            if (indicator) indicator.classList.add("d-none");
+            if (submitBtn) submitBtn.disabled = false;
+          });
       });
     }
+
+    // HTMX swap hook for barcode scans or external swaps
+    document.body.addEventListener("htmx:afterSwap", function (evt) {
+      var targetId = evt.detail && evt.detail.target ? evt.detail.target.id : "";
+      if (targetId === "items" || targetId === "sale-form") {
+        applyProductFilter();
+        updateItemCount();
+        recalculateTotals();
+      }
+    });
+
+    // Camera barcode scanning
+    var scanBtn = document.getElementById("scan-btn");
+    if (scanBtn) {
+      var html5QrCode = null;
+      scanBtn.addEventListener("click", function () {
+        var container = document.getElementById("scanner-container");
+        if (!container) return;
+        if (typeof Html5Qrcode === "undefined") {
+          alert("Barcode scanner library is not loaded.");
+          return;
+        }
+        if (container.style.display === "none") {
+          container.style.display = "block";
+          html5QrCode = new Html5Qrcode("scanner-container");
+          html5QrCode.start(
+            { facingMode: "environment" },
+            { fps: 10, qrbox: { width: 250, height: 150 } },
+            function (decodedText) {
+              fetch("{% url 'barcode_scan' %}", {
+                method: "POST",
+                headers: {
+                  "X-CSRFToken": getCsrfToken(),
+                  "X-Requested-With": "XMLHttpRequest",
+                  "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: "barcode=" + encodeURIComponent(decodedText)
+              })
+                .then(function (r) { return r.text(); })
+                .then(function (html) {
+                  if (itemsContainer && html.trim()) {
+                    var temp = document.createElement("div");
+                    temp.innerHTML = html.trim();
+                    while (temp.firstElementChild) {
+                      itemsContainer.appendChild(temp.firstElementChild);
+                    }
+                    applyProductFilter();
+                    updateItemCount();
+                    recalculateTotals();
+                  }
+                });
+              html5QrCode.stop().then(function () {
+                container.style.display = "none";
+                html5QrCode.clear();
+              });
+            }
+          ).catch(function (err) {
+            container.style.display = "none";
+            alert("Camera not available: " + err);
+          });
+        } else if (html5QrCode) {
+          html5QrCode.stop().then(function () {
+            container.style.display = "none";
+            html5QrCode.clear();
+          });
+        }
+      });
+    }
+
+    updateItemCount();
+    syncPaymentMode();
+    recalculateTotals();
   })();
-
-  // Item count.
-  document.body.addEventListener('htmx:afterSwap', function (evt) {
-    if (evt.detail.target.id === 'items' || evt.detail.target.id === 'sale-form') {
-      const count = document.querySelectorAll('#items .item-row').length;
-      const badge = document.getElementById('item-count');
-      if (badge) badge.textContent = count;
-    }
-  });
 </script>
-
 {% endblock %}

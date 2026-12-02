@@ -1,27 +1,11 @@
 {% extends "base/base.html" %}
-{% block page_title %}Settings{% endblock %}
-{% block breadcrumb %}<li class="breadcrumb-item active">Settings</li>{% endblock %}
+{% block title %}Settings — ChumaFlow{% endblock %}
 
-{% block content %}
-
-{# ====================================================================== #}
-{# Page-scoped styles.                                                    #}
-{#                                                                        #}
-{# Everything here is specific to the settings layout — it isn't          #}
-{# reused anywhere else — so it lives with the template rather than       #}
-{# bloating app.css. All class names are prefixed cf-settings- to keep    #}
-{# the namespace tidy.                                                    #}
-{#                                                                        #}
-{# The mobile-first rule: base styles describe the phone layout, and      #}
-{# every @media block *widens* from there. Nothing starts at desktop.     #}
-{# ====================================================================== #}
+{% block extra_css %}
 <style>
-  /* ------------------------------------------------------------------
-     Tab navigation.
-     Mobile: horizontal scroll strip of icon-pill links.
-     lg+:    reverts to the original vertical list-group look.
-     ------------------------------------------------------------------ */
-
+  /* =====================================================================
+   * Settings Page Layout, Responsiveness & Light/Dark Theme Tokens
+   * ===================================================================== */
   .cf-settings-nav {
     display: flex;
     gap: 0.35rem;
@@ -38,40 +22,35 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.5rem;
     padding: 0.55rem 0.95rem;
     border-radius: 999px;
-    background: var(--bg-surface-alt, #EEF6F5);
-    color: var(--text-body, #3F5A5D);
+    background: var(--bg-surface-alt);
+    color: var(--text-body);
     font-size: 0.85rem;
     font-weight: 600;
     white-space: nowrap;
     scroll-snap-align: start;
     border: 1.5px solid transparent;
-    transition:
-      background   180ms cubic-bezier(0.22, 1, 0.36, 1),
-      color        180ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      transform    180ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: all 180ms var(--cf-ease-out);
     text-decoration: none;
   }
   .cf-settings-nav__item i {
     font-size: 1rem;
-    color: var(--cf-flow-teal, #12A5A0);
+    color: var(--cf-flow-teal);
     flex-shrink: 0;
   }
   .cf-settings-nav__item:hover,
   .cf-settings-nav__item:focus-visible {
-    background: var(--cf-flow-teal-soft, #D8F0EE);
-    color: var(--cf-deep-teal, #0A2F35);
-    transform: translateY(-1px);
+    background: var(--cf-flow-teal-soft);
+    color: var(--text-heading);
     outline: none;
   }
   .cf-settings-nav__item.active {
-    background: var(--cf-flow-teal, #12A5A0);
+    background: var(--cf-flow-teal);
     color: #fff;
-    border-color: var(--cf-flow-teal, #12A5A0);
-    box-shadow: 0 6px 16px -6px rgba(18, 165, 160, 0.6);
+    border-color: var(--cf-flow-teal);
+    box-shadow: 0 6px 16px -6px rgba(18, 165, 160, 0.55);
   }
   .cf-settings-nav__item.active i { color: #fff; }
 
@@ -79,7 +58,7 @@
     .cf-settings-nav {
       flex-direction: column;
       overflow: visible;
-      gap: 0;
+      gap: 2px;
       padding-bottom: 0;
     }
     .cf-settings-nav__item {
@@ -89,63 +68,115 @@
       background: transparent;
       font-size: 0.9rem;
     }
-    .cf-settings-nav__item + .cf-settings-nav__item {
-      margin-top: 2px;
-    }
-    .cf-settings-nav__item:hover {
-      transform: none;
-    }
     .cf-settings-nav__item.active {
-      background: var(--cf-flow-teal-soft, #D8F0EE);
-      color: var(--cf-deep-teal, #0A2F35);
+      background: var(--cf-flow-teal-soft);
+      color: var(--text-heading);
       border-color: transparent;
       box-shadow: none;
     }
+    [data-theme="dark"] .cf-settings-nav__item.active {
+      background: rgba(18, 165, 160, 0.22);
+      color: var(--text-heading);
+    }
     .cf-settings-nav__item.active i {
-      color: var(--cf-flow-teal, #12A5A0);
+      color: var(--cf-flow-teal);
     }
   }
 
-  /* ------------------------------------------------------------------
-     Sticky sidebar on desktop.
-
-     The page (body) scrolls; the settings sidebar stays put. On mobile
-     the tab strip is horizontal at the top of the page and scrolls
-     normally — only apply this from lg up.
-
-     align-self: flex-start is the load-bearing line. Bootstrap's .row
-     is a flex container, so columns default to align-self: stretch and
-     fill the row's full height. A stretched column can't be sticky —
-     it's already as tall as the scroll container — so the column must
-     shrink to its content first.
-
-     max-height + overflow-y: auto handles the pathological case where
-     the sidebar is taller than the viewport (7 tabs × ~50px each is
-     close on a short laptop screen). Without it, the bottom tabs would
-     be unreachable.
-     ------------------------------------------------------------------ */
+  /* Sticky Settings Navigation on Desktop */
   @media (min-width: 992px) {
     .cf-settings-sidebar-col {
       position: sticky;
-      top: 80px;                          /* 60px header + 20px gap */
+      top: calc(var(--cf-header-h, 60px) + 16px);
       align-self: flex-start;
-      max-height: calc(100vh - 100px);    /* 80px top + 20px bottom breathing room */
+      max-height: calc(100vh - var(--cf-header-h, 60px) - 32px);
       overflow-y: auto;
       scrollbar-width: thin;
-      scrollbar-color: var(--border-color, #D6E5E3) transparent;
-    }
-    .cf-settings-sidebar-col::-webkit-scrollbar { width: 4px; }
-    .cf-settings-sidebar-col::-webkit-scrollbar-thumb {
-      background: var(--border-color, #D6E5E3);
-      border-radius: 2px;
+      scrollbar-color: var(--border-color) transparent;
+      z-index: 10;
     }
   }
 
-  /* ------------------------------------------------------------------
-     Section header inside each tab-pane.
-     Icon tile + title + optional description, stacked on mobile so the
-     icon never pushes the title off the edge of a narrow screen.
-     ------------------------------------------------------------------ */
+  /* ---------------- Completeness & Live Preview ---------------- */
+  .cf-profile-pulse {
+    padding: 0.9rem 1rem;
+    border-radius: 14px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface-alt);
+  }
+
+  .cf-pulse-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--cf-flow-teal);
+    box-shadow: 0 0 0 4px rgba(18, 165, 160, 0.2);
+    flex-shrink: 0;
+  }
+
+  /* ---------------- Form Controls in Light & Dark Mode ---------------- */
+  .cf-settings-pane input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  .cf-settings-pane select,
+  .cf-settings-pane textarea {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.55rem 0.85rem;
+    border-radius: 10px;
+    border: 1.5px solid var(--border-color);
+    background-color: var(--bg-surface-alt);
+    color: var(--text-heading);
+    font-size: 0.92rem;
+    transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .cf-settings-pane input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+  .cf-settings-pane select:focus,
+  .cf-settings-pane textarea:focus {
+    outline: none;
+    background-color: var(--bg-surface);
+    border-color: var(--cf-flow-teal);
+    box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.16);
+  }
+
+  .cf-settings-pane input:-webkit-autofill,
+  .cf-settings-pane input:-webkit-autofill:hover,
+  .cf-settings-pane input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--text-heading);
+    -webkit-box-shadow: 0 0 0 1000px var(--bg-surface-alt) inset;
+    transition: background-color 5000s ease-in-out 0s;
+  }
+
+  .cf-settings-pane .form-check-input {
+    border-color: var(--border-color);
+    background-color: var(--bg-surface-alt);
+  }
+
+  .cf-settings-pane .form-check-input:checked {
+    background-color: var(--cf-flow-teal);
+    border-color: var(--cf-flow-teal);
+  }
+
+  .cf-field-label {
+    color: var(--text-heading);
+  }
+
+  @media (min-width: 768px) {
+    .cf-field-label {
+      padding-top: 0.65rem;
+    }
+  }
+
+  .cf-settings-info-banner {
+    background: var(--cf-flow-teal-soft);
+    border: 1px solid var(--cf-flow-teal);
+    color: var(--cf-deep-teal);
+  }
+
+  [data-theme="dark"] .cf-settings-info-banner {
+    background: rgba(18, 165, 160, 0.14);
+    border-color: rgba(18, 165, 160, 0.45);
+    color: var(--text-heading);
+  }
 
   .cf-settings-header {
     display: flex;
@@ -153,136 +184,78 @@
     gap: 0.85rem;
     margin-bottom: 1.25rem;
     padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border-color, #D6E5E3);
+    border-bottom: 1px solid var(--border-color);
   }
-  .cf-settings-header__icon {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    background: var(--cf-flow-teal-soft, #D8F0EE);
-    color: var(--cf-flow-teal, #12A5A0);
-    font-size: 1.25rem;
-  }
-  .cf-settings-header__body { min-width: 0; flex: 1; }
   .cf-settings-header__title {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: 1.08rem;
     font-weight: 700;
-    color: var(--text-heading, #0A2F35);
-    line-height: 1.3;
+    color: var(--text-heading);
   }
   .cf-settings-header__desc {
-    margin: 0.15rem 0 0;
-    font-size: 0.82rem;
-    color: var(--text-muted, #7C9B99);
+    margin: 0.2rem 0 0;
+    font-size: 0.83rem;
+    color: var(--text-muted);
     line-height: 1.45;
   }
-
-  /* ------------------------------------------------------------------
-     Empty state — icon in a soft circle, one line, optional CTA.
-     ------------------------------------------------------------------ */
 
   .cf-settings-empty {
     text-align: center;
     padding: 2rem 1rem;
-    border: 1.5px dashed var(--border-color, #D6E5E3);
+    border: 1.5px dashed var(--border-color);
     border-radius: 14px;
-    background: var(--bg-surface-alt, #EEF6F5);
+    background: var(--bg-surface-alt);
     margin-bottom: 1rem;
   }
-  .cf-settings-empty__icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: var(--cf-flow-teal-soft, #D8F0EE);
-    color: var(--cf-flow-teal, #12A5A0);
-    font-size: 1.5rem;
-    margin-bottom: 0.65rem;
-  }
   .cf-settings-empty__title {
-    margin: 0;
+    margin: 0.5rem 0 0;
     font-size: 0.92rem;
     font-weight: 700;
-    color: var(--text-heading, #0A2F35);
+    color: var(--text-heading);
   }
   .cf-settings-empty__hint {
     margin: 0.2rem 0 0;
     font-size: 0.8rem;
-    color: var(--text-muted, #7C9B99);
+    color: var(--text-muted);
   }
-
-  /* ------------------------------------------------------------------
-     List item card — used for phones, IDs, memberships.
-     Reads as a row on mobile, but stacks its own internals instead of
-     relying on a table's column layout.
-     ------------------------------------------------------------------ */
 
   .cf-settings-item {
     display: flex;
     align-items: flex-start;
     gap: 0.85rem;
-    padding: 0.85rem 0.95rem;
-    border: 1px solid var(--border-color, #D6E5E3);
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border-color);
     border-radius: 12px;
-    background: var(--bg-surface, #fff);
-    margin-bottom: 0.5rem;
-    transition: border-color 180ms ease, transform 180ms ease;
+    background: var(--bg-surface);
+    margin-bottom: 0.55rem;
+    transition: border-color 180ms ease;
   }
   .cf-settings-item:hover {
-    border-color: var(--cf-flow-teal, #12A5A0);
+    border-color: var(--cf-flow-teal);
   }
-  .cf-settings-item__icon {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    background: var(--bg-surface-alt, #EEF6F5);
-    color: var(--cf-flow-teal, #12A5A0);
-    font-size: 1rem;
-  }
-  .cf-settings-item__body { min-width: 0; flex: 1; }
   .cf-settings-item__title {
     font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--text-heading, #0A2F35);
+    font-weight: 700;
+    color: var(--text-heading);
     margin: 0;
     word-break: break-word;
   }
   .cf-settings-item__meta {
     font-size: 0.78rem;
-    color: var(--text-muted, #7C9B99);
+    color: var(--text-muted);
     margin: 0.15rem 0 0;
   }
   .cf-settings-item__badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-top: 0.35rem;
+    gap: 0.35rem;
+    margin-top: 0.4rem;
   }
-  .cf-settings-item__badges .badge {
-    font-size: 0.7rem;
-    font-weight: 600;
-    padding: 0.3em 0.65em;
-  }
-
-  /* ------------------------------------------------------------------
-     Theme radio tiles (Preferences tab).
-     ------------------------------------------------------------------ */
 
   .cf-theme-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 0.6rem;
+    gap: 0.65rem;
   }
   .cf-theme-tile {
     position: relative;
@@ -292,18 +265,15 @@
     justify-content: center;
     gap: 0.35rem;
     padding: 1rem 0.5rem;
-    border: 1.5px solid var(--border-color, #D6E5E3);
+    border: 1.5px solid var(--border-color);
     border-radius: 12px;
-    background: var(--bg-surface, #fff);
+    background: var(--bg-surface-alt);
     cursor: pointer;
     text-align: center;
-    transition:
-      border-color 180ms ease,
-      background   180ms ease,
-      transform    180ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: all 180ms var(--cf-ease-out);
   }
   .cf-theme-tile:hover {
-    border-color: var(--cf-flow-teal, #12A5A0);
+    border-color: var(--cf-flow-teal);
     transform: translateY(-1px);
   }
   .cf-theme-tile input {
@@ -313,71 +283,56 @@
   }
   .cf-theme-tile i {
     font-size: 1.35rem;
-    color: var(--text-muted, #7C9B99);
+    color: var(--text-muted);
   }
   .cf-theme-tile span {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: var(--text-body, #3F5A5D);
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-heading);
   }
   .cf-theme-tile:has(input:checked) {
-    border-color: var(--cf-flow-teal, #12A5A0);
-    background: var(--cf-flow-teal-soft, #D8F0EE);
+    border-color: var(--cf-flow-teal);
+    background: var(--cf-flow-teal-soft);
+  }
+  [data-theme="dark"] .cf-theme-tile:has(input:checked) {
+    background: rgba(18, 165, 160, 0.22);
   }
   .cf-theme-tile:has(input:checked) i {
-    color: var(--cf-flow-teal, #12A5A0);
+    color: var(--cf-flow-teal);
   }
-  .cf-theme-tile:has(input:focus-visible) {
-    box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.22);
-  }
-
-  /* ------------------------------------------------------------------
-     Notification toggle rows.
-     ------------------------------------------------------------------ */
 
   .cf-toggle-row {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.7rem 0;
-    border-bottom: 1px solid var(--border-color, #D6E5E3);
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .cf-toggle-row:last-child { border-bottom: 0; }
   .cf-toggle-row__label {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-body, #3F5A5D);
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-heading);
     margin: 0;
-    line-height: 1.4;
   }
   .cf-toggle-row__hint {
-    font-size: 0.76rem;
-    color: var(--text-muted, #7C9B99);
+    font-size: 0.78rem;
+    color: var(--text-muted);
     margin: 0.1rem 0 0;
   }
-  .cf-toggle-row .form-check {
-    margin: 0;
-    padding: 0;
-    flex-shrink: 0;
-  }
   .cf-toggle-row .form-check-input {
-    margin: 0;
     width: 2.4em;
     height: 1.3em;
     cursor: pointer;
   }
-
-  /* ------------------------------------------------------------------
-     Security rows.
-     ------------------------------------------------------------------ */
 
   .cf-security-row {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
     padding: 1rem 0;
-    border-bottom: 1px solid var(--border-color, #D6E5E3);
+    border-bottom: 1px solid var(--border-subtle);
   }
   .cf-security-row:last-child { border-bottom: 0; }
   @media (min-width: 576px) {
@@ -389,40 +344,41 @@
   }
   .cf-security-row__title {
     font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--text-heading, #0A2F35);
+    font-weight: 700;
+    color: var(--text-heading);
     margin: 0;
   }
   .cf-security-row__desc {
     font-size: 0.8rem;
-    color: var(--text-muted, #7C9B99);
+    color: var(--text-muted);
     margin: 0.15rem 0 0;
     word-break: break-word;
   }
-
-  /* ------------------------------------------------------------------
-     Section grouping (Notifications / Preferences internal headings).
-     ------------------------------------------------------------------ */
 
   .cf-group-heading {
     font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.6px;
     text-transform: uppercase;
-    color: var(--text-muted, #7C9B99);
-    margin: 0 0 0.35rem;
+    color: var(--text-muted);
+    margin: 0 0 0.45rem;
   }
   .cf-group {
-    padding: 0.9rem 1rem;
-    border: 1px solid var(--border-color, #D6E5E3);
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--border-color);
     border-radius: 12px;
-    background: var(--bg-surface, #fff);
+    background: var(--bg-surface);
     margin-bottom: 1rem;
   }
 
-  /* ------------------------------------------------------------------
-     Save button — full-width under sm, inline above.
-     ------------------------------------------------------------------ */
+  .cf-save-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+  }
 
   .cf-save-btn {
     width: 100%;
@@ -431,671 +387,974 @@
     .cf-save-btn { width: auto; }
   }
 
-  /* ------------------------------------------------------------------
-     Profile photo — mobile alignment.
-
-     On desktop the widget sits in the right-hand form column (lg-9)
-     and is left-aligned to match the other inputs. On mobile there is
-     no second column — the field label stacks above, and the dropzone
-     would sit alone in a wide row, stranded against the left edge.
-
-     Two rules:
-
-       * Center the widget on mobile so it reads as the focal point of
-         the section. Undone at md+ so desktop keeps the aligned look.
-
-       * Widen the meta row's max-width on mobile, so the filename and
-         size hint can use more of the available row rather than being
-         squeezed into the dropzone's 220px column.
-
-     Scoped to `max-width: 767.98px` because the underlying widget is
-     reusable — the desktop look is correct wherever the widget appears,
-     and only the mobile presentation needs adjusting.
-
-     The `display: flex` + `width: fit-content` combination is what
-     makes auto margins work. `inline-flex` doesn't respect auto margins
-     horizontally (it participates in inline layout, so margins don't
-     absorb free space). Switching to block-level flex while pinning the
-     width to the content keeps the dropzone's intrinsic size and lets
-     the auto margins center it.
-     ------------------------------------------------------------------ */
-  @media (max-width: 767.98px) {
-    .cf-photo-drop {
-      display: flex;
-      width: fit-content;
-      margin-left: auto;
-      margin-right: auto;
-    }
-
-    .cf-photo-drop__meta {
-      max-width: 240px;
+  /* Mobile Floating Save Bar */
+  .cf-mobile-save-bar {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    z-index: 1040;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 16px;
+    background: var(--bg-surface);
+    border: 1.5px solid var(--cf-flow-teal);
+    box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.35);
+    transform: translateY(120%);
+    opacity: 0;
+    transition: transform 220ms var(--cf-ease-out), opacity 220ms ease;
+  }
+  .cf-mobile-save-bar.is-visible {
+    display: flex;
+    transform: translateY(0);
+    opacity: 1;
+  }
+  @media (min-width: 768px) {
+    .cf-mobile-save-bar,
+    .cf-mobile-save-bar.is-visible {
+      display: none !important;
     }
   }
+
+  /* =====================================================================
+   * Drag-and-Drop File Upload Zone for Non-Photo Inputs (Identity docs)
+   * ===================================================================== */
+  .cf-dropzone-wrap {
+    width: 100%;
+  }
+
+  .cf-dropzone-native {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .cf-dropzone {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.4rem;
+    padding: 1.15rem 1rem;
+    border: 1.75px dashed var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-surface);
+    color: var(--text-body);
+    cursor: pointer;
+    transition: all 180ms var(--cf-ease-out);
+  }
+
+  .cf-dropzone:hover,
+  .cf-dropzone:focus-visible {
+    border-color: var(--cf-flow-teal);
+    background: var(--cf-flow-teal-soft);
+    outline: none;
+  }
+
+  [data-theme="dark"] .cf-dropzone:hover,
+  [data-theme="dark"] .cf-dropzone:focus-visible {
+    background: rgba(18, 165, 160, 0.14);
+  }
+
+  .cf-dropzone.is-dragover {
+    border-style: solid;
+    border-color: var(--cf-flow-teal);
+    background: var(--cf-flow-teal-soft);
+    box-shadow: 0 0 0 4px rgba(18, 165, 160, 0.18);
+    transform: translateY(-1px);
+  }
+
+  [data-theme="dark"] .cf-dropzone.is-dragover {
+    background: rgba(18, 165, 160, 0.22);
+  }
+
+  .has-error .cf-dropzone {
+    border-color: var(--bs-danger, #dc3545);
+  }
+
+  .cf-dropzone__icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--cf-flow-teal-soft);
+    color: var(--cf-flow-teal);
+    font-size: 1.2rem;
+  }
+
+  [data-theme="dark"] .cf-dropzone__icon {
+    background: rgba(18, 165, 160, 0.2);
+  }
+
+  .cf-dropzone__title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--text-heading);
+    margin: 0;
+  }
+
+  .cf-dropzone__hint {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin: 0;
+  }
+
+  .cf-dropzone__preview {
+    display: none;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.6rem;
+    padding: 0.6rem 0.75rem;
+    border-radius: 11px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+  }
+
+  .cf-dropzone__preview.has-file {
+    display: flex;
+  }
+
+  .cf-dropzone__thumb {
+    width: 42px;
+    height: 42px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface-alt);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--cf-flow-teal);
+    font-size: 1.15rem;
+  }
+
+  .cf-dropzone__meta {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .cf-dropzone__name {
+    font-size: 0.83rem;
+    font-weight: 700;
+    color: var(--text-heading);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cf-dropzone__size {
+    font-size: 0.73rem;
+    color: var(--text-muted);
+  }
 </style>
+{% endblock %}
 
-<div class="row g-3 g-lg-4">
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Settings</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Manage your personal profile, security, notifications, appearance, and business memberships.
+    </p>
+  </div>
+  <a href="{% url 'home' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Dashboard</span>
+  </a>
+</div>
 
-  {# ================================================================== #}
-  {# SIDEBAR / TAB NAV                                                   #}
-  {#                                                                    #}
-  {# Same element on mobile and desktop — CSS reshapes it. The           #}
-  {# id="settings-tab" and href="#xxx" pairs must stay, because the     #}
-  {# page script at the bottom (and the URL-hash deep-link handler)     #}
-  {# query for them.                                                     #}
-  {#                                                                    #}
-  {# cf-settings-sidebar-col makes the column sticky from lg up — see   #}
-  {# the @media (min-width: 992px) block above for why align-self:      #}
-  {# flex-start is required for that to work inside a flex row.         #}
-  {# ================================================================== #}
+<div class="row g-3 g-lg-4 cf-settings-pane">
+  <!-- Sticky Settings Navigation -->
   <div class="col-12 col-lg-3 cf-settings-sidebar-col">
-    <div class="card">
-      <div class="card-body p-2">
-        <nav class="cf-settings-nav" id="settings-tab" role="tablist">
-          <a href="#profile" class="cf-settings-nav__item active" data-bs-toggle="list" role="tab">
-            <i class="bi bi-person"></i><span>Profile</span>
-          </a>
-          <a href="#contact" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-phone"></i><span>Contact</span>
-          </a>
-          <a href="#identity" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-person-vcard"></i><span>Identity</span>
-          </a>
-          <a href="#security" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-shield-lock"></i><span>Security</span>
-          </a>
-          <a href="#notifications" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-bell"></i><span>Notifications</span>
-          </a>
-          <a href="#preferences" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-palette"></i><span>Preferences</span>
-          </a>
-          <a href="#businesses" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
-            <i class="bi bi-building"></i><span>Businesses</span>
-          </a>
-        </nav>
-      </div>
+    <div class="cf-card p-2">
+      <nav class="cf-settings-nav" id="settings-tab" role="tablist">
+        <a href="#profile" class="cf-settings-nav__item active" data-bs-toggle="list" role="tab">
+          <i class="bi bi-person"></i><span>Profile</span>
+        </a>
+        <a href="#contact" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-phone"></i><span>Contact</span>
+        </a>
+        <a href="#identity" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-person-vcard"></i><span>Identity</span>
+        </a>
+        <a href="#security" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-shield-lock"></i><span>Security</span>
+        </a>
+        <a href="#notifications" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-bell"></i><span>Notifications</span>
+        </a>
+        <a href="#preferences" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-palette"></i><span>Preferences</span>
+        </a>
+        <a href="#businesses" class="cf-settings-nav__item" data-bs-toggle="list" role="tab">
+          <i class="bi bi-building"></i><span>Businesses</span>
+        </a>
+      </nav>
     </div>
   </div>
 
-  {# ================================================================== #}
-  {# MAIN CONTENT                                                        #}
-  {# ================================================================== #}
+  <!-- Main Content -->
   <div class="col-12 col-lg-9">
-    <div class="card">
-      <div class="card-body pt-3">
+    <div class="cf-card p-3 p-md-4">
+      <div class="tab-content">
 
-        <div class="tab-content">
-
-          {# ============================================================ #}
-          {# PROFILE                                                       #}
-          {# ============================================================ #}
-          <div class="tab-pane fade show active" id="profile">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-person"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Personal profile</h2>
-                <p class="cf-settings-header__desc">
-                  Your name, photo, and personal details. Visible only to you and
-                  the businesses you belong to.
-                </p>
-              </div>
-            </header>
-
+        <!-- PROFILE -->
+        <div class="tab-pane fade show active" id="profile" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-person"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Personal profile</h2>
+              <p class="cf-settings-header__desc">
+                Your name, photo, and personal details. Visible only to you and the businesses you belong to.
+              </p>
+            </div>
+          </header>
+          <div id="profileFormHost" data-fallback-name="{{ user.username }}">
             {% include "accounts/_profile_form.html" with form=profile_form %}
           </div>
+        </div>
 
-          {# ============================================================ #}
-          {# CONTACT                                                       #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="contact">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-telephone"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Contact information</h2>
-                <p class="cf-settings-header__desc">
-                  Numbers we can reach you on. One is marked primary and used for
-                  sign-in recovery and WhatsApp messages.
-                </p>
-              </div>
-            </header>
-
-            <div class="alert d-flex align-items-start gap-2 mb-4"
-                 style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--cf-deep-teal);">
-              <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
-              <div class="small">
-                SMS and WhatsApp verification isn't wired up yet — numbers stay
-                marked "unverified" until a provider is connected.
-              </div>
+        <!-- CONTACT -->
+        <div class="tab-pane fade" id="contact" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-telephone"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Contact information</h2>
+              <p class="cf-settings-header__desc">
+                Numbers we can reach you on. One is marked primary and used for sign-in recovery and WhatsApp messages.
+              </p>
             </div>
+          </header>
 
-            <h6 class="cf-group-heading">Your numbers</h6>
-
-            {% if phone_numbers %}
-              {% for phone in phone_numbers %}
-                <div class="cf-settings-item">
-                  <span class="cf-settings-item__icon">
-                    <i class="bi bi-{% if phone.type == 'whatsapp' %}whatsapp{% elif phone.type == 'work' %}briefcase{% else %}phone{% endif %}"></i>
-                  </span>
-                  <div class="cf-settings-item__body">
-                    <p class="cf-settings-item__title">{{ phone.number }}</p>
-                    <p class="cf-settings-item__meta">{{ phone.get_type_display }}</p>
-                    <div class="cf-settings-item__badges">
-                      {% if phone.is_primary %}
-                        <span class="badge" style="background: var(--cf-flow-teal); color: #fff;">Primary</span>
-                      {% endif %}
-                      {% if phone.is_verified %}
-                        <span class="badge bg-success">Verified</span>
-                      {% else %}
-                        <span class="badge bg-secondary">Unverified</span>
-                      {% endif %}
-                    </div>
-                  </div>
-                </div>
-              {% endfor %}
-            {% else %}
-              <div class="cf-settings-empty">
-                <span class="cf-settings-empty__icon"><i class="bi bi-phone"></i></span>
-                <p class="cf-settings-empty__title">No phone numbers yet</p>
-                <p class="cf-settings-empty__hint">Add one below so we can reach you.</p>
-              </div>
-            {% endif %}
-
-            <h6 class="cf-group-heading mt-4">Add a number</h6>
-            <form method="post" class="cf-group">
-              {% csrf_token %}
-              <input type="hidden" name="form_name" value="phone">
-
-              {% if phone_form.non_field_errors %}
-                <div class="alert alert-danger py-2 small">{{ phone_form.non_field_errors|striptags }}</div>
-              {% endif %}
-
-              <div class="row g-3">
-                {% for field in phone_form %}
-                  <div class="col-12 col-md-4">
-                    <label for="{{ field.id_for_label }}" class="form-label fw-semibold small">
-                      {{ field.label }}
-                    </label>
-                    {{ field }}
-                    {% if field.errors %}
-                      <div class="invalid-feedback d-block small">
-                        <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors.0 }}
-                      </div>
-                    {% endif %}
-                  </div>
-                {% endfor %}
-              </div>
-
-              <button type="submit" class="btn btn-primary btn-sm mt-3 cf-save-btn">
-                <i class="bi bi-plus-lg me-1"></i> Add phone
-              </button>
-            </form>
-          </div>
-
-          {# ============================================================ #}
-          {# IDENTITY                                                      #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="identity">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-person-vcard"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Identity documents</h2>
-                <p class="cf-settings-header__desc">
-                  Optional. Add these only if a business you belong to needs them
-                  on file — the underlying image is only visible to its owner.
-                </p>
-              </div>
-            </header>
-
-            <h6 class="cf-group-heading">Documents on file</h6>
-
-            {% if identities %}
-              {% for doc in identities %}
-                <div class="cf-settings-item">
-                  <span class="cf-settings-item__icon"><i class="bi bi-card-text"></i></span>
-                  <div class="cf-settings-item__body">
-                    <p class="cf-settings-item__title">{{ doc.get_document_type_display }}</p>
-                    <p class="cf-settings-item__meta"><code>{{ doc.masked_number }}</code></p>
-                    <div class="cf-settings-item__badges">
-                      {% if doc.is_verified %}
-                        <span class="badge bg-success">Verified</span>
-                      {% else %}
-                        <span class="badge bg-secondary">Unverified</span>
-                      {% endif %}
-                    </div>
-                  </div>
-                </div>
-              {% endfor %}
-            {% else %}
-              <div class="cf-settings-empty">
-                <span class="cf-settings-empty__icon"><i class="bi bi-person-vcard"></i></span>
-                <p class="cf-settings-empty__title">No documents yet</p>
-                <p class="cf-settings-empty__hint">Add one below if it's needed.</p>
-              </div>
-            {% endif %}
-
-            <h6 class="cf-group-heading mt-4">Add a document</h6>
-            <form method="post" enctype="multipart/form-data" class="cf-group">
-              {% csrf_token %}
-              <input type="hidden" name="form_name" value="identity">
-
-              {% if identity_form.non_field_errors %}
-                <div class="alert alert-danger py-2 small">{{ identity_form.non_field_errors|striptags }}</div>
-              {% endif %}
-
-              <div class="row g-3">
-                {% for field in identity_form %}
-                  <div class="col-12 col-md-6">
-                    <label for="{{ field.id_for_label }}" class="form-label fw-semibold small">
-                      {{ field.label }}
-                    </label>
-                    {{ field }}
-                    {% if field.errors %}
-                      <div class="invalid-feedback d-block small">
-                        <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors.0 }}
-                      </div>
-                    {% endif %}
-                  </div>
-                {% endfor %}
-              </div>
-
-              <button type="submit" class="btn btn-primary btn-sm mt-3 cf-save-btn">
-                <i class="bi bi-check2-circle me-1"></i> Save document
-              </button>
-            </form>
-          </div>
-
-          {# ============================================================ #}
-          {# SECURITY                                                      #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="security">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-shield-lock"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Security</h2>
-                <p class="cf-settings-header__desc">
-                  How you sign in, and how we reach you if something changes.
-                </p>
-              </div>
-            </header>
-
-            <h6 class="cf-group-heading">Sign-in</h6>
-            <div class="cf-group">
-              <div class="cf-security-row">
-                <div>
-                  <p class="cf-security-row__title">Password</p>
-                  <p class="cf-security-row__desc">Change your login password.</p>
-                </div>
-                <a href="{% url 'change_password' %}" class="btn btn-outline-primary btn-sm">
-                  <i class="bi bi-key me-1"></i> Change password
-                </a>
-              </div>
-
-              <div class="cf-security-row">
-                <div>
-                  <p class="cf-security-row__title">Username</p>
-                  <p class="cf-security-row__desc"><code>{{ user.username }}</code></p>
-                </div>
-              </div>
-
-              <div class="cf-security-row">
-                <div>
-                  <p class="cf-security-row__title">Two-factor authentication</p>
-                  <p class="cf-security-row__desc">Coming soon.</p>
-                </div>
-                <button class="btn btn-outline-secondary btn-sm" disabled>
-                  <i class="bi bi-lock me-1"></i> Enable
-                </button>
-              </div>
-            </div>
-
-            {# ============================================================ #}
-            {# RECOVERY EMAIL                                                #}
-            {#                                                                #}
-            {# Two flags drive what this section shows:                       #}
-            {#                                                                #}
-            {#   profile.email_verified         → contact confirmed by        #}
-            {#                                     ANY channel (email or       #}
-            {#                                     WhatsApp). Gates the app.   #}
-            {#                                                                #}
-            {#   profile.email_address_verified → the EMAIL ADDRESS itself     #}
-            {#                                     was proven. Requires an     #}
-            {#                                     email-delivered link.       #}
-            {#                                     Required for Google linking.#}
-            {#                                                                #}
-            {# This section is about the email address, so it reads the        #}
-            {# second flag. A user who verified by WhatsApp sees "Not          #}
-            {# verified" here and is offered the button that lets them fix     #}
-            {# that — `?force=email` overrides their stored channel preference #}
-            {# and sends the link by email, which is the only way to flip      #}
-            {# `email_address_verified`.                                       #}
-            {# ============================================================ #}
-
-            <h6 class="cf-group-heading">Recovery email</h6>
-            <div class="cf-group">
-              <div class="cf-security-row">
-                <div>
-                  <p class="cf-security-row__title">Email on file</p>
-                  {% if user.email %}
-                    <p class="cf-security-row__desc">
-                      {{ user.email }}
-                      {% if profile.email_address_verified %}
-                        <span class="badge bg-success ms-1">Verified</span>
-                      {% else %}
-                        <span class="badge bg-warning text-dark ms-1">Not verified</span>
-                      {% endif %}
-                    </p>
-                    {% if not profile.email_address_verified %}
-                      <p class="cf-security-row__desc small mt-1"
-                         style="color: var(--text-muted);">
-                        Verifying this address lets you sign in with Google.
-                        We'll send you a link by email.
-                      </p>
-                    {% endif %}
-                  {% else %}
-                    <p class="cf-security-row__desc">
-                      No email yet — add one on the Profile tab.
-                    </p>
-                  {% endif %}
-                </div>
-                {% if user.email and not profile.email_address_verified %}
-                  <form method="post"
-                        action="{% url 'resend_verification_email' %}?force=email">
-                    {% csrf_token %}
-                    <button type="submit" class="btn btn-outline-primary btn-sm">
-                      <i class="bi bi-envelope-check me-1"></i> Verify my email
-                    </button>
-                  </form>
-                {% endif %}
-              </div>
+          <div class="p-3 rounded-3 mb-4 d-flex align-items-start gap-2 small cf-settings-info-banner">
+            <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+            <div>
+              SMS and WhatsApp verification isn't wired up yet—numbers stay marked "unverified" until a provider is connected.
             </div>
           </div>
 
-          {# ============================================================ #}
-          {# NOTIFICATIONS                                                 #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="notifications">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-bell"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Notifications</h2>
-                <p class="cf-settings-header__desc">
-                  What we tell you about, and how. Only affects your account.
-                </p>
-              </div>
-            </header>
-
-            <form method="post">
-              {% csrf_token %}
-              <input type="hidden" name="form_name" value="notifications">
-
-              <h6 class="cf-group-heading">Sales &amp; inventory</h6>
-              <div class="cf-group">
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Daily sales summary</p>
-                    <p class="cf-toggle-row__hint">A round-up each evening.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.daily_sales_summary }}
-                  </div>
-                </div>
-
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Low stock alerts</p>
-                    <p class="cf-toggle-row__hint">When a product dips below its threshold.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.low_stock_alert }}
-                  </div>
-                </div>
-
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Out-of-stock alerts</p>
-                    <p class="cf-toggle-row__hint">When a product hits zero.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.out_of_stock_alert }}
-                  </div>
-                </div>
-              </div>
-
-              <h6 class="cf-group-heading">Customers</h6>
-              <div class="cf-group">
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Payment overdue</p>
-                    <p class="cf-toggle-row__hint">When a customer's balance is past due.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.payment_overdue }}
-                  </div>
-                </div>
-
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Payment received</p>
-                    <p class="cf-toggle-row__hint">When a customer pays.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.customer_payment_received }}
-                  </div>
-                </div>
-              </div>
-
-              <h6 class="cf-group-heading">Security</h6>
-              <div class="cf-group">
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">New sign-in</p>
-                    <p class="cf-toggle-row__hint">Whenever your account is accessed from a new device.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.new_login_alert }}
-                  </div>
-                </div>
-
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Password changed</p>
-                    <p class="cf-toggle-row__hint">A confirmation after any password change.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.password_changed_alert }}
-                  </div>
-                </div>
-              </div>
-
-              <h6 class="cf-group-heading">Delivery channels</h6>
-              <div class="cf-group">
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Push notifications</p>
-                    <p class="cf-toggle-row__hint">In-app and browser notifications.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.push_notifications }}
-                  </div>
-                </div>
-
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Email</p>
-                    <p class="cf-toggle-row__hint">Send the same alerts to your email.</p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ notification_form.email_notifications }}
-                  </div>
-                </div>
-              </div>
-
-              <button type="submit" class="btn btn-primary cf-save-btn">
-                <i class="bi bi-check2-circle me-1"></i> Save notifications
-              </button>
-            </form>
-          </div>
-
-          {# ============================================================ #}
-          {# PREFERENCES                                                   #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="preferences">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-palette"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Preferences</h2>
-                <p class="cf-settings-header__desc">
-                  Appearance and locale. Only affects you — not the rest of
-                  your team.
-                </p>
-              </div>
-            </header>
-
-            <form method="post">
-              {% csrf_token %}
-              <input type="hidden" name="form_name" value="preferences">
-
-              <h6 class="cf-group-heading">Appearance</h6>
-              <div class="cf-theme-grid mb-4">
-                {% for radio in preference_form.theme %}
-                  <label class="cf-theme-tile" for="{{ radio.id_for_label }}">
-                    {{ radio.tag }}
-                    <i class="bi bi-{% if radio.data.value == 'dark' %}moon-stars{% elif radio.data.value == 'light' %}sun{% else %}circle-half{% endif %}"></i>
-                    <span>{{ radio.choice_label }}</span>
-                  </label>
-                {% endfor %}
-              </div>
-
-              <h6 class="cf-group-heading">Language &amp; region</h6>
-              <div class="cf-group">
-                <div class="row g-3">
-                  <div class="col-12 col-md-6">
-                    <label for="{{ preference_form.language.id_for_label }}" class="form-label fw-semibold small">
-                      Language
-                    </label>
-                    {{ preference_form.language }}
-                  </div>
-                  <div class="col-12 col-md-6">
-                    <label for="{{ preference_form.timezone.id_for_label }}" class="form-label fw-semibold small">
-                      Timezone
-                    </label>
-                    {{ preference_form.timezone }}
-                  </div>
-                </div>
-              </div>
-
-              <h6 class="cf-group-heading">Density</h6>
-              <div class="cf-group">
-                <div class="cf-toggle-row">
-                  <div>
-                    <p class="cf-toggle-row__label">Compact mode</p>
-                    <p class="cf-toggle-row__hint">
-                      Reduce whitespace across tables and lists.
-                    </p>
-                  </div>
-                  <div class="form-check form-switch">
-                    {{ preference_form.compact_mode }}
-                  </div>
-                </div>
-              </div>
-
-              <button type="submit" class="btn btn-primary cf-save-btn">
-                <i class="bi bi-check2-circle me-1"></i> Save preferences
-              </button>
-            </form>
-          </div>
-
-          {# ============================================================ #}
-          {# BUSINESSES                                                    #}
-          {# ============================================================ #}
-          <div class="tab-pane fade" id="businesses">
-
-            <header class="cf-settings-header">
-              <span class="cf-settings-header__icon"><i class="bi bi-building"></i></span>
-              <div class="cf-settings-header__body">
-                <h2 class="cf-settings-header__title">Businesses you belong to</h2>
-                <p class="cf-settings-header__desc">
-                  Every organisation this account is a member of, and the role
-                  you hold in each.
-                </p>
-              </div>
-            </header>
-
-            {% for membership in memberships %}
+          <h3 class="cf-group-heading">Your numbers</h3>
+          {% if phone_numbers %}
+            {% for phone in phone_numbers %}
               <div class="cf-settings-item">
-                <span class="cf-settings-item__icon">
-                  <i class="bi bi-building"></i>
+                <span class="cf-kpi-icon deep" style="width: 38px; height: 38px; font-size: 1rem;">
+                  <i class="bi bi-{% if phone.type == 'whatsapp' %}whatsapp{% elif phone.type == 'work' %}briefcase{% else %}phone{% endif %}"></i>
                 </span>
-                <div class="cf-settings-item__body">
-                  <p class="cf-settings-item__title">{{ membership.organization.name }}</p>
-                  <p class="cf-settings-item__meta">{{ membership.role.name }}</p>
+                <div class="min-w-0 flex-grow-1">
+                  <p class="cf-settings-item__title tabular-nums">{{ phone.number }}</p>
+                  <p class="cf-settings-item__meta">{{ phone.get_type_display }}</p>
                   <div class="cf-settings-item__badges">
-                    {% if membership.is_active %}
-                      <span class="badge bg-success">Active</span>
+                    {% if phone.is_primary %}
+                      <span class="cf-pill neutral">Primary</span>
+                    {% endif %}
+                    {% if phone.is_verified %}
+                      <span class="cf-pill paid">Verified</span>
                     {% else %}
-                      <span class="badge bg-secondary">Inactive</span>
+                      <span class="cf-pill neutral">Unverified</span>
                     {% endif %}
                   </div>
                 </div>
-              </div>
-            {% empty %}
-              <div class="cf-settings-empty">
-                <span class="cf-settings-empty__icon"><i class="bi bi-building"></i></span>
-                <p class="cf-settings-empty__title">No memberships yet</p>
-                <p class="cf-settings-empty__hint">
-                  You'll appear here once you join a business.
-                </p>
               </div>
             {% endfor %}
+          {% else %}
+            <div class="cf-settings-empty">
+              <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-phone"></i></span>
+              <p class="cf-settings-empty__title">No phone numbers yet</p>
+              <p class="cf-settings-empty__hint">Add one below so we can reach you.</p>
+            </div>
+          {% endif %}
+
+          <h3 class="cf-group-heading mt-4">Add a number</h3>
+          <form method="post" class="cf-group" data-track-dirty>
+            {% csrf_token %}
+            <input type="hidden" name="form_name" value="phone">
+
+            {% if phone_form.non_field_errors %}
+              <div class="alert alert-danger py-2 small rounded-3">{{ phone_form.non_field_errors|striptags }}</div>
+            {% endif %}
+
+            <div class="row g-3">
+              {% for field in phone_form %}
+                <div class="col-12 col-md-4">
+                  <label for="{{ field.id_for_label }}" class="form-label fw-bold small">{{ field.label }}</label>
+                  {{ field }}
+                  {% if field.errors %}
+                    <div class="invalid-feedback d-block small">
+                      <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors.0 }}
+                    </div>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+
+            <div class="cf-save-bar">
+              <span class="small d-none" data-dirty-indicator style="color: var(--cf-gold-dark); font-weight: 600;">
+                <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem; vertical-align: middle;"></i>Unsaved changes
+              </span>
+              <button type="submit" class="btn-cf-primary btn-cf-sm cf-save-btn ms-auto">
+                <i class="bi bi-plus-lg"></i>
+                <span>Add phone</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- IDENTITY -->
+        <div class="tab-pane fade" id="identity" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-person-vcard"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Identity documents</h2>
+              <p class="cf-settings-header__desc">
+                Optional. Add these only if a business you belong to needs them on file—the underlying image is only visible to its owner.
+              </p>
+            </div>
+          </header>
+
+          <h3 class="cf-group-heading">Documents on file</h3>
+          {% if identities %}
+            {% for doc in identities %}
+              <div class="cf-settings-item">
+                <span class="cf-kpi-icon deep" style="width: 38px; height: 38px; font-size: 1rem;">
+                  <i class="bi bi-card-text"></i>
+                </span>
+                <div class="min-w-0 flex-grow-1">
+                  <p class="cf-settings-item__title">{{ doc.get_document_type_display }}</p>
+                  <p class="cf-settings-item__meta"><code>{{ doc.masked_number }}</code></p>
+                  <div class="cf-settings-item__badges">
+                    {% if doc.is_verified %}
+                      <span class="cf-pill paid">Verified</span>
+                    {% else %}
+                      <span class="cf-pill neutral">Unverified</span>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+          {% else %}
+            <div class="cf-settings-empty">
+              <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-person-vcard"></i></span>
+              <p class="cf-settings-empty__title">No documents yet</p>
+              <p class="cf-settings-empty__hint">Add one below if it's needed.</p>
+            </div>
+          {% endif %}
+
+          <h3 class="cf-group-heading mt-4">Add a document</h3>
+          <form method="post" enctype="multipart/form-data" class="cf-group" data-track-dirty>
+            {% csrf_token %}
+            <input type="hidden" name="form_name" value="identity">
+
+            {% if identity_form.non_field_errors %}
+              <div class="alert alert-danger py-2 small rounded-3">{{ identity_form.non_field_errors|striptags }}</div>
+            {% endif %}
+
+            <div class="row g-3">
+              {% for field in identity_form %}
+                <div class="col-12 {% if field.field.widget.input_type == 'file' %}col-12{% else %}col-md-6{% endif %}">
+                  <label for="{{ field.id_for_label }}" class="form-label fw-bold small">{{ field.label }}</label>
+                  {{ field }}
+                  {% if field.errors %}
+                    <div class="invalid-feedback d-block small">
+                      <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors.0 }}
+                    </div>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+
+            <div class="cf-save-bar">
+              <span class="small d-none" data-dirty-indicator style="color: var(--cf-gold-dark); font-weight: 600;">
+                <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem; vertical-align: middle;"></i>Unsaved changes
+              </span>
+              <button type="submit" class="btn-cf-primary btn-cf-sm cf-save-btn ms-auto">
+                <i class="bi bi-check2-circle"></i>
+                <span>Save document</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- SECURITY -->
+        <div class="tab-pane fade" id="security" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-shield-lock"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Security</h2>
+              <p class="cf-settings-header__desc">
+                How you sign in, and how we reach you if something changes.
+              </p>
+            </div>
+          </header>
+
+          <h3 class="cf-group-heading">Sign-in</h3>
+          <div class="cf-group">
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Password</p>
+                <p class="cf-security-row__desc">Change your login password.</p>
+              </div>
+              <a href="{% url 'change_password' %}" class="btn-cf-outline btn-cf-sm">
+                <i class="bi bi-key"></i>
+                <span>Change password</span>
+              </a>
+            </div>
+
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Username</p>
+                <p class="cf-security-row__desc"><code>{{ user.username }}</code></p>
+              </div>
+            </div>
+
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Two-factor authentication</p>
+                <p class="cf-security-row__desc">Coming soon.</p>
+              </div>
+              <button class="btn-cf-outline btn-cf-sm" disabled>
+                <i class="bi bi-lock"></i>
+                <span>Enable</span>
+              </button>
+            </div>
           </div>
 
+          <h3 class="cf-group-heading">Recovery email</h3>
+          <div class="cf-group">
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Email on file</p>
+                {% if user.email %}
+                  <p class="cf-security-row__desc">
+                    {{ user.email }}
+                    {% if profile.email_address_verified %}
+                      <span class="cf-pill paid ms-1">Verified</span>
+                    {% else %}
+                      <span class="cf-pill warning ms-1">Not verified</span>
+                    {% endif %}
+                  </p>
+                  {% if not profile.email_address_verified %}
+                    <p class="cf-security-row__desc small mt-1">
+                      Verifying this address lets you sign in with Google. We'll send a link by email.
+                    </p>
+                  {% endif %}
+                {% else %}
+                  <p class="cf-security-row__desc">No email yet—add one on the Profile tab.</p>
+                {% endif %}
+              </div>
+              {% if user.email and not profile.email_address_verified %}
+                <form method="post" action="{% url 'resend_verification_email' %}?force=email">
+                  {% csrf_token %}
+                  <button type="submit" class="btn-cf-outline btn-cf-sm">
+                    <i class="bi bi-envelope-check"></i>
+                    <span>Verify my email</span>
+                  </button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
         </div>
+
+        <!-- NOTIFICATIONS -->
+        <div class="tab-pane fade" id="notifications" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-bell"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Notifications</h2>
+              <p class="cf-settings-header__desc">
+                What we tell you about, and how. Only affects your account.
+              </p>
+            </div>
+          </header>
+
+          <form method="post" data-track-dirty>
+            {% csrf_token %}
+            <input type="hidden" name="form_name" value="notifications">
+
+            <h3 class="cf-group-heading">Sales & inventory</h3>
+            <div class="cf-group">
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Daily sales summary</p>
+                  <p class="cf-toggle-row__hint">A round-up each evening.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.daily_sales_summary }}</div>
+              </div>
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Low stock alerts</p>
+                  <p class="cf-toggle-row__hint">When a product dips below its threshold.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.low_stock_alert }}</div>
+              </div>
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Out-of-stock alerts</p>
+                  <p class="cf-toggle-row__hint">When a product hits zero.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.out_of_stock_alert }}</div>
+              </div>
+            </div>
+
+            <h3 class="cf-group-heading">Customers</h3>
+            <div class="cf-group">
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Payment overdue</p>
+                  <p class="cf-toggle-row__hint">When a customer's balance is past due.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.payment_overdue }}</div>
+              </div>
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Payment received</p>
+                  <p class="cf-toggle-row__hint">When a customer pays.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.customer_payment_received }}</div>
+              </div>
+            </div>
+
+            <h3 class="cf-group-heading">Security</h3>
+            <div class="cf-group">
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">New sign-in</p>
+                  <p class="cf-toggle-row__hint">Whenever your account is accessed from a new device.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.new_login_alert }}</div>
+              </div>
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Password changed</p>
+                  <p class="cf-toggle-row__hint">A confirmation after any password change.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.password_changed_alert }}</div>
+              </div>
+            </div>
+
+            <h3 class="cf-group-heading">Delivery channels</h3>
+            <div class="cf-group">
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Push notifications</p>
+                  <p class="cf-toggle-row__hint">In-app and browser notifications.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.push_notifications }}</div>
+              </div>
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Email</p>
+                  <p class="cf-toggle-row__hint">Send the same alerts to your email.</p>
+                </div>
+                <div class="form-check form-switch">{{ notification_form.email_notifications }}</div>
+              </div>
+            </div>
+
+            <div class="cf-save-bar">
+              <span class="small d-none" data-dirty-indicator style="color: var(--cf-gold-dark); font-weight: 600;">
+                <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem; vertical-align: middle;"></i>Unsaved changes
+              </span>
+              <button type="submit" class="btn-cf-primary cf-save-btn ms-auto">
+                <i class="bi bi-check2-circle"></i>
+                <span>Save notifications</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- PREFERENCES -->
+        <div class="tab-pane fade" id="preferences" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-palette"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Preferences</h2>
+              <p class="cf-settings-header__desc">
+                Appearance and locale. Only affects you—not the rest of your team.
+              </p>
+            </div>
+          </header>
+
+          <form method="post" data-track-dirty>
+            {% csrf_token %}
+            <input type="hidden" name="form_name" value="preferences">
+
+            <h3 class="cf-group-heading">Appearance</h3>
+            <div class="cf-theme-grid mb-4">
+              {% for radio in preference_form.theme %}
+                <label class="cf-theme-tile" for="{{ radio.id_for_label }}">
+                  {{ radio.tag }}
+                  <i class="bi bi-{% if radio.data.value == 'dark' %}moon-stars{% elif radio.data.value == 'light' %}sun{% else %}circle-half{% endif %}"></i>
+                  <span>{{ radio.choice_label }}</span>
+                </label>
+              {% endfor %}
+            </div>
+
+            <h3 class="cf-group-heading">Language & region</h3>
+            <div class="cf-group">
+              <div class="row g-3">
+                <div class="col-12 col-md-6">
+                  <label for="{{ preference_form.language.id_for_label }}" class="form-label fw-bold small">Language</label>
+                  {{ preference_form.language }}
+                </div>
+                <div class="col-12 col-md-6">
+                  <label for="{{ preference_form.timezone.id_for_label }}" class="form-label fw-bold small">Timezone</label>
+                  {{ preference_form.timezone }}
+                </div>
+              </div>
+            </div>
+
+            <h3 class="cf-group-heading">Density</h3>
+            <div class="cf-group">
+              <div class="cf-toggle-row">
+                <div>
+                  <p class="cf-toggle-row__label">Compact mode</p>
+                  <p class="cf-toggle-row__hint">Reduce whitespace across tables and lists.</p>
+                </div>
+                <div class="form-check form-switch">{{ preference_form.compact_mode }}</div>
+              </div>
+            </div>
+
+            <div class="cf-save-bar">
+              <span class="small d-none" data-dirty-indicator style="color: var(--cf-gold-dark); font-weight: 600;">
+                <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem; vertical-align: middle;"></i>Unsaved changes
+              </span>
+              <button type="submit" class="btn-cf-primary cf-save-btn ms-auto">
+                <i class="bi bi-check2-circle"></i>
+                <span>Save preferences</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- BUSINESSES -->
+        <div class="tab-pane fade" id="businesses" role="tabpanel">
+          <header class="cf-settings-header">
+            <span class="cf-kpi-icon teal"><i class="bi bi-building"></i></span>
+            <div class="min-w-0 flex-grow-1">
+              <h2 class="cf-settings-header__title">Businesses you belong to</h2>
+              <p class="cf-settings-header__desc">
+                Every organisation this account is a member of, and the role you hold in each.
+              </p>
+            </div>
+          </header>
+
+          {% for membership in memberships %}
+            <div class="cf-settings-item">
+              <span class="cf-kpi-icon deep" style="width: 38px; height: 38px; font-size: 1rem;">
+                <i class="bi bi-building"></i>
+              </span>
+              <div class="min-w-0 flex-grow-1">
+                <p class="cf-settings-item__title">{{ membership.organization.name }}</p>
+                <p class="cf-settings-item__meta">{{ membership.role.name }}</p>
+                <div class="cf-settings-item__badges">
+                  {% if membership.is_active %}
+                    <span class="cf-pill paid">Active</span>
+                  {% else %}
+                    <span class="cf-pill out-of-stock">Inactive</span>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          {% empty %}
+            <div class="cf-settings-empty">
+              <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-building"></i></span>
+              <p class="cf-settings-empty__title">No memberships yet</p>
+              <p class="cf-settings-empty__hint">You'll appear here once you join a business.</p>
+            </div>
+          {% endfor %}
+        </div>
+
       </div>
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
 <script>
-  // ---------------------------------------------------------------------
-  // Deep-link handler: if the URL carries a hash (#security, #notifications,
-  // …), activate the matching tab on load. The query target is unchanged
-  // from the previous version because the container still has
-  // id="settings-tab" and the links still use href="#section".
-  //
-  // After activating, scroll the active pill into view so a user landing
-  // on a mobile deep link sees which tab is selected (the strip may be
-  // scrolled such that the active pill is off-screen otherwise).
-  // ---------------------------------------------------------------------
-  document.addEventListener('DOMContentLoaded', function () {
-    if (!window.location.hash) return;
-
-    var target = document.querySelector(
-      '#settings-tab a[href="' + window.location.hash + '"]'
-    );
-    if (!target) return;
-
-    if (window.bootstrap && bootstrap.Tab) {
-      new bootstrap.Tab(target).show();
+  document.addEventListener("DOMContentLoaded", function () {
+    // Re-init photo dropzone if loaded dynamically
+    if (window.ChumaFlow && typeof window.ChumaFlow.photoDrop === "function") {
+      window.ChumaFlow.photoDrop(document);
     }
 
-    // Give Bootstrap a tick to apply .active before we scroll.
-    setTimeout(function () {
-      var active = document.querySelector('#settings-tab .cf-settings-nav__item.active');
+    // 1. Deep-link & hash sync for settings tabs
+    function scrollActiveTabIntoView() {
+      var active = document.querySelector("#settings-tab .cf-settings-nav__item.active");
       if (active && active.scrollIntoView) {
         active.scrollIntoView({
-          behavior: 'smooth',
-          block: 'nearest',
-          inline: 'center',
+          behavior: "smooth",
+          block: "nearest",
+          inline: "center",
         });
       }
-    }, 60);
+    }
+
+    if (window.location.hash) {
+      var target = document.querySelector(
+        '#settings-tab a[href="' + window.location.hash + '"]'
+      );
+      if (target && window.bootstrap && bootstrap.Tab) {
+        new bootstrap.Tab(target).show();
+        setTimeout(scrollActiveTabIntoView, 60);
+      }
+    }
+
+    document.querySelectorAll('#settings-tab a[data-bs-toggle="list"]').forEach(function (tabLink) {
+      tabLink.addEventListener("shown.bs.tab", function (e) {
+        var href = e.target.getAttribute("href");
+        if (href && history.replaceState) {
+          history.replaceState(null, "", href);
+        }
+        scrollActiveTabIntoView();
+      });
+    });
+
+    // 2. Drag-and-Drop enhancement for standalone file inputs (skips ProfilePhotoWidget)
+    function formatBytes(bytes) {
+      if (!bytes && bytes !== 0) return "";
+      if (bytes < 1024) return bytes + " B";
+      var kb = bytes / 1024;
+      if (kb < 1024) return kb.toFixed(1) + " KB";
+      return (kb / 1024).toFixed(2) + " MB";
+    }
+
+    document.querySelectorAll('.tab-content input[type="file"]').forEach(function (fileInput) {
+      if (
+        fileInput.closest("[data-cf-photo-drop]") ||
+        fileInput.closest(".cf-photo-drop") ||
+        fileInput.closest(".cf-dropzone-wrap")
+      ) {
+        return;
+      }
+
+      fileInput.classList.add("cf-dropzone-native");
+
+      var wrap = document.createElement("div");
+      wrap.className = "cf-dropzone-wrap";
+
+      var zone = document.createElement("div");
+      zone.className = "cf-dropzone";
+      zone.tabIndex = 0;
+      zone.setAttribute("role", "button");
+      zone.setAttribute("aria-label", "Drag and drop a file here or click to browse");
+
+      var acceptText = fileInput.getAttribute("accept")
+        ? "Accepted: " + fileInput.getAttribute("accept")
+        : "Images or document files";
+
+      zone.innerHTML =
+        '<span class="cf-dropzone__icon"><i class="bi bi-cloud-arrow-up"></i></span>' +
+        '<p class="cf-dropzone__title">Drag & drop a file here, or <span style="color: var(--cf-flow-teal); text-decoration: underline;">browse</span></p>' +
+        '<p class="cf-dropzone__hint">' + acceptText + "</p>";
+
+      var preview = document.createElement("div");
+      preview.className = "cf-dropzone__preview";
+      preview.innerHTML =
+        '<span class="cf-dropzone__thumb" data-dz-thumb><i class="bi bi-file-earmark-check"></i></span>' +
+        '<div class="cf-dropzone__meta">' +
+          '<div class="cf-dropzone__name" data-dz-name></div>' +
+          '<div class="cf-dropzone__size" data-dz-size></div>' +
+        "</div>" +
+        '<button type="button" class="btn-cf-outline btn-cf-sm" data-dz-clear title="Remove selected file" aria-label="Remove selected file">' +
+          '<i class="bi bi-x-lg"></i>' +
+        "</button>";
+
+      fileInput.parentNode.insertBefore(wrap, fileInput);
+      wrap.appendChild(fileInput);
+      wrap.appendChild(zone);
+      wrap.appendChild(preview);
+
+      var thumbEl = preview.querySelector("[data-dz-thumb]");
+      var nameEl = preview.querySelector("[data-dz-name]");
+      var sizeEl = preview.querySelector("[data-dz-size]");
+      var clearBtn = preview.querySelector("[data-dz-clear]");
+      var objectUrl = null;
+
+      function renderFile(file) {
+        if (objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+          objectUrl = null;
+        }
+        if (!file) {
+          preview.classList.remove("has-file");
+          nameEl.textContent = "";
+          sizeEl.textContent = "";
+          thumbEl.innerHTML = '<i class="bi bi-file-earmark-check"></i>';
+          return;
+        }
+        nameEl.textContent = file.name;
+        sizeEl.textContent = formatBytes(file.size);
+        preview.classList.add("has-file");
+
+        if (file.type && file.type.startsWith("image/")) {
+          objectUrl = URL.createObjectURL(file);
+          thumbEl.innerHTML = '<img src="' + objectUrl + '" alt="Selected file preview" style="width:100%;height:100%;object-fit:cover;border-radius:7px;">';
+        } else {
+          thumbEl.innerHTML = '<i class="bi bi-file-earmark-pdf"></i>';
+        }
+      }
+
+      function assignFiles(files) {
+        if (!files || !files.length) return;
+        try {
+          var dt = new DataTransfer();
+          for (var i = 0; i < files.length; i++) {
+            dt.items.add(files[i]);
+            if (!fileInput.multiple) break;
+          }
+          fileInput.files = dt.files;
+        } catch (err) {}
+        renderFile(files[0]);
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
+      zone.addEventListener("click", function () { fileInput.click(); });
+      zone.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+
+      ["dragenter", "dragover"].forEach(function (evtName) {
+        zone.addEventListener(evtName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          zone.classList.add("is-dragover");
+        });
+      });
+
+      ["dragleave", "dragend", "drop"].forEach(function (evtName) {
+        zone.addEventListener(evtName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          zone.classList.remove("is-dragover");
+        });
+      });
+
+      zone.addEventListener("drop", function (e) {
+        assignFiles(e.dataTransfer && e.dataTransfer.files);
+      });
+
+      fileInput.addEventListener("change", function () {
+        renderFile(fileInput.files && fileInput.files[0] ? fileInput.files[0] : null);
+      });
+
+      clearBtn.addEventListener("click", function () {
+        fileInput.value = "";
+        renderFile(null);
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    });
+
+    // 3. Live Completeness Meter & Display Name Preview
+    var profileHost = document.getElementById("profileFormHost");
+
+    function updateProfileCompleteness() {
+      var form = document.getElementById("cfProfileForm");
+      if (!form) return;
+
+      var rows = Array.from(form.querySelectorAll(".cf-field-row"));
+      if (!rows.length) return;
+
+      var filledCount = 0;
+      var totalCount = rows.length;
+      var firstNameVal = "";
+      var middleNameVal = "";
+      var lastNameVal = "";
+      var preferredNameVal = "";
+
+      rows.forEach(function (row) {
+        var name = row.getAttribute("data-field-name") || "";
+        var fileEl = row.querySelector('input[type="file"]');
+        var inputEl = row.querySelector('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), select, textarea');
+
+        if (fileEl) {
+          var dropRoot = fileEl.closest("[data-cf-photo-drop]");
+          var clearEl = dropRoot ? dropRoot.querySelector("[data-cf-photo-clear]") : null;
+          var willRemove = Boolean(clearEl && clearEl.checked);
+          var hadInitialPhoto = Boolean(dropRoot && dropRoot.classList.contains("has-photo"));
+          var hasNewFile = Boolean(fileEl.files && fileEl.files.length > 0);
+          if ((hadInitialPhoto && !willRemove) || hasNewFile) {
+            filledCount += 1;
+          }
+          return;
+        }
+
+        if (inputEl) {
+          var val = (inputEl.value || "").trim();
+          if (val !== "") filledCount += 1;
+          if (name.indexOf("first_name") !== -1) firstNameVal = val;
+          if (name.indexOf("middle_name") !== -1) middleNameVal = val;
+          if (name.indexOf("last_name") !== -1) lastNameVal = val;
+          if (name.indexOf("preferred_name") !== -1) preferredNameVal = val;
+        }
+      });
+
+      var pct = Math.round((filledCount / totalCount) * 100);
+      var fillEl = document.getElementById("cfProfileCompletenessFill");
+      var labelEl = document.getElementById("cfProfileCompletenessLabel");
+      var wrapEl = document.getElementById("cfProfileCompletenessBarWrap");
+      var hintEl = document.getElementById("cfProfileCompletenessHint");
+      var liveNameEl = document.getElementById("cfLiveDisplayName");
+
+      if (fillEl) fillEl.style.width = pct + "%";
+      if (labelEl) labelEl.textContent = pct + "%";
+      if (wrapEl) wrapEl.setAttribute("aria-valuenow", String(pct));
+
+      if (hintEl) {
+        if (pct === 100) {
+          hintEl.textContent = "All profile fields filled out";
+        } else if (pct >= 60) {
+          hintEl.textContent = "Looking great — just a few details left";
+        } else {
+          hintEl.textContent = "Fill in details below to complete your profile";
+        }
+      }
+
+      if (liveNameEl && profileHost) {
+        var fallbackName = profileHost.getAttribute("data-fallback-name") || "";
+        var composedFull = [firstNameVal, middleNameVal, lastNameVal].filter(Boolean).join(" ");
+        liveNameEl.textContent = preferredNameVal || composedFull || fallbackName;
+      }
+    }
+
+    updateProfileCompleteness();
+
+    // 4. Per-form unsaved changes indicator & mobile bar
+    document.querySelectorAll("form[data-track-dirty]").forEach(function (form) {
+      var indicator = form.querySelector("[data-dirty-indicator]");
+      var mobileBar = form.querySelector("[data-mobile-save-bar]");
+
+      var markDirty = function () {
+        if (indicator) indicator.classList.remove("d-none");
+        if (mobileBar) {
+          mobileBar.classList.add("is-visible");
+          mobileBar.setAttribute("aria-hidden", "false");
+        }
+        updateProfileCompleteness();
+      };
+
+      form.addEventListener("input", markDirty);
+      form.addEventListener("change", markDirty);
+      form.addEventListener("submit", function () {
+        if (indicator) indicator.classList.add("d-none");
+        if (mobileBar) {
+          mobileBar.classList.remove("is-visible");
+          mobileBar.setAttribute("aria-hidden", "true");
+        }
+      });
+    });
   });
 </script>
-
 {% endblock %}

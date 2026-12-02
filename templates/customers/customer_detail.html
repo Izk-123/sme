@@ -1,280 +1,134 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}{{ customer.name }}{% endblock %}
+{% block title %}{{ customer.name }} — ChumaFlow{% endblock %}
+
 {% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">{{ customer.name }}</h1>
+      {% if customer.is_active %}
+        <span class="cf-pill paid">Active</span>
+      {% else %}
+        <span class="cf-pill neutral">Inactive</span>
+      {% endif %}
+    </div>
+    <p class="small mb-0 mt-1 tabular-nums" style="color: var(--text-muted);">
+      {{ customer.phone|default:"No phone number on file" }}
+    </p>
+  </div>
 
-{# Back + inactive badge #}
-<div class="mb-3 d-flex justify-content-between align-items-center">
-  <a href="{% url 'customer_list' %}" class="btn btn-outline-secondary btn-sm">
-    <i class="bi bi-arrow-left me-1"></i> Back to Customers
-  </a>
-  {% if not customer.is_active %}
-    <span class="badge bg-secondary-subtle text-secondary-emphasis">
-      <i class="bi bi-person-slash me-1"></i> Inactive
-    </span>
-  {% endif %}
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'customer_list' %}" class="btn-cf-outline">
+      <i class="bi bi-arrow-left"></i>
+      <span>Customers</span>
+    </a>
+    <a href="{% url 'customer_edit' customer.pk %}" class="btn-cf-outline">
+      <i class="bi bi-pencil"></i>
+      <span>Edit</span>
+    </a>
+    <a href="{% url 'payment_add' %}?customer={{ customer.pk }}" class="btn-cf-primary">
+      <i class="bi bi-cash-stack"></i>
+      <span>+ Record Payment</span>
+    </a>
+    <form method="post" action="{% url 'customer_toggle_active' customer.pk %}" class="m-0">
+      {% csrf_token %}
+      <button type="submit" class="btn-cf-outline">
+        {% if customer.is_active %}Deactivate{% else %}Reactivate{% endif %}
+      </button>
+    </form>
+  </div>
 </div>
 
-<div class="row g-4">
+{% if balance_mismatch %}
+  <div class="alert alert-warning rounded-3 mb-4">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+    Cached balance differs slightly from calculated history. Recording or editing a payment will refresh it.
+  </div>
+{% endif %}
 
-  {# ===================== LEFT COLUMN: customer info ===================== #}
-  <div class="col-lg-4">
-    <div class="card h-100">
-      <div class="card-body">
+<!-- Balance & Open Items -->
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-lg-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span class="small fw-semibold" style="color: var(--text-muted);">Outstanding Balance</span>
+        <span class="cf-kpi-icon gold"><i class="bi bi-wallet2"></i></span>
+      </div>
+      <div class="h4 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-gold-dark);">
+        {% money customer.outstanding_balance %}
+      </div>
+    </div>
+  </div>
 
-        <div class="d-flex align-items-center gap-3 mb-4">
-          <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
-               style="width: 56px; height: 56px; background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-size: 1.4rem; font-weight: 700;">
-            {{ customer.name|slice:":1"|upper }}
-          </div>
-          <div class="overflow-hidden">
-            <h5 class="mb-0 fw-bold text-truncate">{{ customer.name }}</h5>
-            {% if customer.location %}
-              <small class="text-muted">
-                <i class="bi bi-geo-alt me-1"></i>{{ customer.location }}
-              </small>
-            {% endif %}
-          </div>
-        </div>
+  <div class="col-sm-6 col-lg-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span class="small fw-semibold" style="color: var(--text-muted);">Unpaid Opening Balance</span>
+        <span class="cf-kpi-icon deep"><i class="bi bi-journal-text"></i></span>
+      </div>
+      <div class="h4 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">
+        {% money opening_open %}
+      </div>
+    </div>
+  </div>
 
-        {% comment %}
-          Balance box.
+  <div class="col-sm-12 col-lg-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span class="small fw-semibold" style="color: var(--text-muted);">Open Credit Sales</span>
+        <span class="cf-kpi-icon teal"><i class="bi bi-receipt"></i></span>
+      </div>
+      <div class="h4 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">
+        {{ open_sales|length }}
+      </div>
+    </div>
+  </div>
+</div>
 
-          `customer.outstanding_balance` = opening_balance
-          + sum(sale.total - sale.amount_paid) - sum(payments).
-          It is maintained by Customer.update_balance(), which is
-          called from PaymentCreateView and CreateSaleView.
-
-          The "View ageing" link points to the reports app so the
-          owner can see which sales are current vs overdue — a single
-          total doesn't tell you whether a customer is 3 days or 90
-          days behind.
-        {% endcomment %}
-        <div class="rounded p-3 mb-3"
-             style="background: var(--cf-mist); border: 1px solid var(--border-color);">
-          <div class="small text-muted text-uppercase fw-semibold mb-1"
-               style="letter-spacing: 0.5px;">
-            Outstanding balance
-          </div>
-          <div class="h4 mb-0 fw-bold {% if customer.outstanding_balance > 0 %}text-danger{% else %}text-success{% endif %}">
-            {% money customer.outstanding_balance %}
-          </div>
-
-          {% if customer.opening_balance or customer.outstanding_balance > 0 %}
-            <div class="small text-muted mt-2 pt-2"
-                 style="border-top: 1px solid var(--border-color);">
-              {% if customer.opening_balance %}
-                <div>
-                  <i class="bi bi-journal-text me-1"></i>
-                  Includes {% money customer.opening_balance %} opening balance
-                  (from before they used ChumaFlow).
-                </div>
-              {% endif %}
-              {% if customer.outstanding_balance > 0 %}
-                <a href="{% url 'report_debt_ageing' %}" class="cf-link-slide d-inline-block mt-2">
-                  <i class="bi bi-hourglass-split me-1"></i>
-                  View ageing breakdown <i class="bi bi-arrow-right ms-1"></i>
-                </a>
-              {% endif %}
+<div class="row g-3 g-md-4">
+  <!-- Open Credit Sales -->
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Open Credit Sales</h2>
+      {% if open_sales %}
+        <div class="d-flex flex-column gap-2">
+          {% for sale, amt in open_sales %}
+            <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center" style="border-color: var(--border-subtle) !important; background: var(--bg-surface-hover);">
+              <div>
+                <div class="fw-bold small tabular-nums" style="color: var(--cf-flow-teal);">Sale #{{ sale.pk }}</div>
+                <div class="small text-muted">{{ sale.created_at|date:"d M Y" }}</div>
+              </div>
+              <div class="fw-bold tabular-nums">{% money amt %}</div>
             </div>
-          {% endif %}
+          {% endfor %}
         </div>
-
-        <dl class="row mb-0 small">
-          <dt class="col-5 text-muted fw-normal">Phone</dt>
-          <dd class="col-7">
-            {% if customer.phone %}
-              <a href="tel:{{ customer.phone }}" class="cf-link-slide">{{ customer.phone }}</a>
-            {% else %}—{% endif %}
-          </dd>
-
-          <dt class="col-5 text-muted fw-normal">Location</dt>
-          <dd class="col-7">{{ customer.location|default:"—" }}</dd>
-
-          <dt class="col-5 text-muted fw-normal">Added</dt>
-          <dd class="col-7 text-muted">{{ customer.created_at|date:"Y-m-d" }}</dd>
-        </dl>
-
-        <div class="d-flex gap-2 mt-4 pt-3 border-top">
-          {% if customer.is_active %}
-            <a href="{% url 'payment_add' %}?customer={{ customer.pk }}"
-               class="btn btn-primary btn-sm flex-grow-1">
-              <i class="bi bi-cash-coin me-1"></i> Record Payment
-            </a>
-          {% else %}
-            <button class="btn btn-primary btn-sm flex-grow-1" disabled
-                    title="Reactivate this customer to record a payment">
-              <i class="bi bi-cash-coin me-1"></i> Record Payment
-            </button>
-          {% endif %}
-
-          {# TODO: wire up once CustomerUpdateView exists #}
-          <a href="#" class="btn btn-outline-secondary btn-sm"
-             title="Edit customer (coming soon)">
-            <i class="bi bi-pencil"></i>
-          </a>
-        </div>
-
-        <form method="post" action="{% url 'customer_toggle_active' customer.pk %}"
-              class="mt-2"
-              onsubmit="return confirm('{% if customer.is_active %}Deactivate{% else %}Reactivate{% endif %} {{ customer.name|escapejs }}?');">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm w-100
-                  {% if customer.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
-            {% if customer.is_active %}
-              <i class="bi bi-person-slash me-1"></i> Deactivate customer
-            {% else %}
-              <i class="bi bi-person-check me-1"></i> Reactivate customer
-            {% endif %}
-          </button>
-        </form>
-
-      </div>
+      {% else %}
+        <div class="text-muted small py-3">No open credit sales.</div>
+      {% endif %}
     </div>
   </div>
 
-  {# ===================== RIGHT COLUMN: history ===================== #}
-  <div class="col-lg-8">
-
-    {% comment %}
-      Sales History.
-
-      Columns now show the part-payment breakdown. Before the
-      credit-sales patch, a sale was either fully paid or fully on
-      credit, so "Payment Method" was enough. With amount_paid, a
-      single sale can have MK50 paid and MK150 outstanding — showing
-      only the total would mislead the customer and the owner about
-      what's actually owed. Sale.status is the derived label
-      ('paid' | 'partial' | 'unpaid').
-    {% endcomment %}
-    <div class="card mb-4">
-      <div class="card-body">
-        <h5 class="card-title d-flex align-items-center gap-2">
-          <i class="bi bi-receipt" style="color: var(--cf-flow-teal);"></i>
-          Sales History
-          {% if sales %}
-            <span class="badge"
-                  style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-weight: 600;">
-              {{ sales|length }}
-            </span>
-          {% endif %}
-        </h5>
-
-        {% if sales %}
-          <table class="table table-hover datatable table-stack cf-hide-dt-top">
-            <thead>
-              <tr>
-                <th>Sale #</th>
-                <th>Date</th>
-                <th class="text-end">Total</th>
-                <th class="text-end">Paid</th>
-                <th class="text-end">Outstanding</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for sale in sales %}
-                <tr>
-                  <td class="fw-bold">#{{ sale.pk }}</td>
-                  <td class="text-muted small">{{ sale.created_at|date:"Y-m-d H:i" }}</td>
-                  <td class="text-end money">{% money sale.total %}</td>
-                  <td class="text-end money">{% money sale.amount_paid %}</td>
-                  <td class="text-end money {% if sale.outstanding > 0 %}text-danger fw-bold{% endif %}">
-                    {% money sale.outstanding %}
-                  </td>
-                  <td>
-                    {% if sale.status == "paid" %}
-                      <span class="badge bg-success">Paid</span>
-                    {% elif sale.status == "partial" %}
-                      <span class="badge bg-warning text-dark">Part</span>
-                    {% else %}
-                      <span class="badge bg-danger">Unpaid</span>
-                    {% endif %}
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <div class="text-center py-4">
-            <i class="bi bi-receipt" style="font-size: 2rem; color: var(--text-muted); opacity: 0.5;"></i>
-            <p class="text-muted small mt-2 mb-0">No sales for this customer yet.</p>
-          </div>
-        {% endif %}
-      </div>
+  <!-- Recent Repayments -->
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Recent Repayments</h2>
+      {% if payments %}
+        <div class="d-flex flex-column gap-2">
+          {% for p in payments|slice:":10" %}
+            <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center" style="border-color: var(--border-subtle) !important; background: var(--bg-surface-hover);">
+              <div>
+                <div class="fw-bold small tabular-nums" style="color: #15803D;">{% money p.amount %}</div>
+                <div class="small text-muted">{{ p.created_at|date:"d M Y, H:i" }}</div>
+              </div>
+              <span class="cf-pill paid">Received</span>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="text-muted small py-3">No repayments recorded yet.</div>
+      {% endif %}
     </div>
-
-    {% comment %}
-      Payments Received.
-
-      "Applied to" shows which sale(s) each payment settled, via the
-      FIFO allocation created by customers/services.allocate_payment().
-      A payment with no allocation is showing as unallocated — that's
-      either a prepayment (customer paid in advance) or an amount
-      applied against the opening balance, both of which are legitimate.
-    {% endcomment %}
-    <div class="card">
-      <div class="card-body">
-        <h5 class="card-title d-flex align-items-center gap-2">
-          <i class="bi bi-cash-coin" style="color: var(--cf-flow-teal);"></i>
-          Payments Received
-          {% if payments %}
-            <span class="badge"
-                  style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-weight: 600;">
-              {{ payments|length }}
-            </span>
-          {% endif %}
-        </h5>
-
-        {% if payments %}
-          <table class="table table-hover datatable table-stack cf-hide-dt-top">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th class="text-end">Amount</th>
-                <th>Method</th>
-                <th>Applied to</th>
-                <th>Reference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for payment in payments %}
-                <tr>
-                  <td class="text-muted small">{{ payment.created_at|date:"Y-m-d H:i" }}</td>
-                  <td class="text-end money fw-bold" style="color: var(--cf-flow-teal);">
-                    {% money payment.amount %}
-                  </td>
-                  <td>{{ payment.get_payment_method_display }}</td>
-                  <td class="small">
-                    {% for alloc in payment.allocations.all %}
-                      <a href="#" class="text-decoration-none"
-                         title="Allocated to this sale">
-                        Sale #{{ alloc.sale_id }}
-                      </a>
-                      <span class="text-muted">({% money alloc.amount %})</span>
-                      {% if not forloop.last %}<br>{% endif %}
-                    {% empty %}
-                      <span class="text-muted"
-                            title="Prepayment or applied against opening balance">
-                        <i class="bi bi-coin me-1"></i>Credit
-                      </span>
-                    {% endfor %}
-                  </td>
-                  <td class="text-muted small">{{ payment.reference|default:"—" }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <div class="text-center py-4">
-            <i class="bi bi-cash-coin" style="font-size: 2rem; color: var(--text-muted); opacity: 0.5;"></i>
-            <p class="text-muted small mt-2 mb-0">No payments recorded for this customer yet.</p>
-          </div>
-        {% endif %}
-      </div>
-    </div>
-
   </div>
 </div>
-
 {% endblock %}

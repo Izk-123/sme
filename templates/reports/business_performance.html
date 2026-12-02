@@ -1,97 +1,118 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Business Overview{% endblock %}
+{% block title %}Business Performance — ChumaFlow{% endblock %}
+
 {% block content %}
-
-<div class="row g-4">
-
-  <div class="col-md-6 col-lg-3">
-    <div class="card h-100"><div class="card-body">
-      <div class="small text-muted text-uppercase fw-semibold mb-1">Total Sales</div>
-      <h4 class="mb-2 fw-bold">{% money current.total_sales %}</h4>
-      {% if change.sales is None %}
-        <span class="badge bg-secondary">new</span>
-      {% else %}
-        <span class="badge {% if change.sales >= 0 %}bg-success{% else %}bg-danger{% endif %}">
-          <i class="bi bi-arrow-{% if change.sales >= 0 %}up{% else %}down{% endif %}-right me-1"></i>
-          {{ change.sales }}% vs last month
-        </span>
-      {% endif %}
-    </div></div>
-  </div>
-
-  <div class="col-md-6 col-lg-3">
-    <div class="card h-100"><div class="card-body">
-      <div class="small text-muted text-uppercase fw-semibold mb-1">Expenses</div>
-      <h4 class="mb-2 fw-bold">{% money current.total_expenses %}</h4>
-      {% if change.expenses is None %}
-        <span class="badge bg-secondary">new</span>
-      {% else %}
-        <span class="badge {% if change.expenses <= 0 %}bg-success{% else %}bg-danger{% endif %}">
-          <i class="bi bi-arrow-{% if change.expenses <= 0 %}down{% else %}up{% endif %}-right me-1"></i>
-          {{ change.expenses }}% vs last month
-        </span>
-      {% endif %}
-    </div></div>
-  </div>
-
-  <div class="col-md-6 col-lg-3">
-    <div class="card h-100"><div class="card-body">
-      <div class="small text-muted text-uppercase fw-semibold mb-1">Net Profit</div>
-      <h4 class="mb-2 fw-bold" style="color: var(--cf-flow-teal);">{% money current.net_profit %}</h4>
-      {% if change.profit is None %}
-        <span class="badge bg-secondary">new</span>
-      {% else %}
-        <span class="badge {% if change.profit >= 0 %}bg-success{% else %}bg-danger{% endif %}">
-          <i class="bi bi-arrow-{% if change.profit >= 0 %}up{% else %}down{% endif %}-right me-1"></i>
-          {{ change.profit }}% vs last month
-        </span>
-      {% endif %}
-    </div></div>
-  </div>
-
-  <div class="col-md-6 col-lg-3">
-    <div class="card h-100"><div class="card-body">
-      <div class="small text-muted text-uppercase fw-semibold mb-1">Credit Outstanding</div>
-      <h4 class="mb-2 fw-bold" style="color: var(--cf-gold-dark);">{% money current.customer_credit %}</h4>
-      <small class="text-muted">Money owed to you</small>
-    </div></div>
-  </div>
-
-  {% if change.sales is not None and change.profit is not None %}
-    <div class="col-12 mt-2">
-      <div class="card" style="border-left: 4px solid var(--cf-flow-teal);">
-        <div class="card-body">
-          <div class="d-flex align-items-start gap-3">
-            <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
-                 style="width: 44px; height: 44px; background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-size: 1.2rem;">
-              <i class="bi bi-lightbulb"></i>
-            </div>
-            <div>
-              <h6 class="card-title mb-2" style="color: var(--cf-flow-teal);">Business Insight</h6>
-              <p class="card-text mb-0">
-                Sales are
-                <strong>{% if change.sales >= 0 %}up{% else %}down{% endif %} {{ change.sales }}%</strong>
-                compared to last month.
-                {% if change.sales > 0 and change.profit > change.sales %}
-                  Your profitability is growing faster than revenue — great cost control!
-                {% elif change.sales > 0 and change.expenses > change.sales %}
-                  Caution: expenses are growing faster than sales. Review variable costs.
-                {% else %}
-                  Focus on boosting sales volume and reducing slow-moving stock.
-                {% endif %}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Business Performance</h1>
+      <span class="cf-pill neutral">MTD vs. Last Month</span>
     </div>
-  {% endif %}
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Month-to-date performance compared against the matching day window last month.
+    </p>
+  </div>
 
-  <div class="col-12 text-center">
-    <a href="{% url 'export_business_pdf' %}" class="btn btn-danger">
-      <i class="bi bi-filetype-pdf me-1"></i> Export PDF
+  <div class="d-flex gap-2">
+    <a href="{% url 'reports_home' %}" class="btn-cf-outline">
+      <i class="bi bi-arrow-left"></i>
+      <span>All Reports</span>
     </a>
+    <a href="{% url 'export_business_pdf' %}" class="btn-cf-primary">
+      <i class="bi bi-file-earmark-pdf"></i>
+      <span>Export PDF</span>
+    </a>
+  </div>
+</div>
+
+<!-- Comparison KPIs -->
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-semibold text-muted">MTD Sales</span>
+        <span class="cf-pill {% if change.sales >= 0 %}paid{% else %}out-of-stock{% endif %} tabular-nums">
+          {{ change.sales|floatformat:1 }}%
+        </span>
+      </div>
+      <div class="h4 fw-extrabold mb-1 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">
+        {% money current.total_sales %}
+      </div>
+      <div class="small text-muted tabular-nums">Prior period: {% money previous.total_sales %}</div>
+    </div>
+  </div>
+
+  <div class="col-md-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-semibold text-muted">MTD Expenses</span>
+        <span class="cf-pill neutral tabular-nums">{{ change.expenses|floatformat:1 }}%</span>
+      </div>
+      <div class="h4 fw-extrabold mb-1 tabular-nums" style="font-weight: 800;">
+        {% money current.total_expenses %}
+      </div>
+      <div class="small text-muted tabular-nums">Prior period: {% money previous.total_expenses %}</div>
+    </div>
+  </div>
+
+  <div class="col-md-4">
+    <div class="cf-kpi-box">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-semibold text-muted">MTD Net Profit</span>
+        <span class="cf-pill {% if change.profit >= 0 %}paid{% else %}out-of-stock{% endif %} tabular-nums">
+          {{ change.profit|floatformat:1 }}%
+        </span>
+      </div>
+      <div class="h4 fw-extrabold mb-1 tabular-nums" style="font-weight: 800;">
+        {% money current.net_profit %}
+      </div>
+      <div class="small text-muted tabular-nums">Prior period: {% money previous.net_profit %}</div>
+    </div>
+  </div>
+</div>
+
+<!-- Side-by-Side Breakdown -->
+<div class="cf-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>Metric</th>
+          <th class="text-end">Current MTD</th>
+          <th class="text-end">Prior Window</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="Metric" class="fw-bold" style="color: var(--text-heading);">Revenue</td>
+          <td data-label="Current MTD" class="text-end fw-bold tabular-nums">{% money current.total_sales %}</td>
+          <td data-label="Prior Window" class="text-end tabular-nums text-muted">{% money previous.total_sales %}</td>
+        </tr>
+        <tr>
+          <td data-label="Metric" class="fw-bold" style="color: var(--text-heading);">Cash Received</td>
+          <td data-label="Current MTD" class="text-end tabular-nums">{% money current.cash_received %}</td>
+          <td data-label="Prior Window" class="text-end tabular-nums text-muted">{% money previous.cash_received %}</td>
+        </tr>
+        <tr>
+          <td data-label="Metric" class="fw-bold" style="color: var(--text-heading);">Credit Sales</td>
+          <td data-label="Current MTD" class="text-end tabular-nums">{% money current.customer_credit %}</td>
+          <td data-label="Prior Window" class="text-end tabular-nums text-muted">{% money previous.customer_credit %}</td>
+        </tr>
+        <tr>
+          <td data-label="Metric" class="fw-bold" style="color: var(--text-heading);">Operating Expenses</td>
+          <td data-label="Current MTD" class="text-end tabular-nums">{% money current.total_expenses %}</td>
+          <td data-label="Prior Window" class="text-end tabular-nums text-muted">{% money previous.total_expenses %}</td>
+        </tr>
+        <tr>
+          <td data-label="Metric" class="fw-bold" style="color: var(--text-heading);">Net Profit</td>
+          <td data-label="Current MTD" class="text-end fw-extrabold tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">
+            {% money current.net_profit %}
+          </td>
+          <td data-label="Prior Window" class="text-end tabular-nums text-muted">{% money previous.net_profit %}</td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 </div>
 {% endblock %}

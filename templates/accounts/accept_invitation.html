@@ -1,61 +1,132 @@
 {% extends "base/base_auth.html" %}
 {% block title %}Join {{ invitation.organization.name }} — ChumaFlow{% endblock %}
 
+{% block showcase_heading %}You've been invited to join {{ invitation.organization.name }}.{% endblock %}
+{% block showcase_subheading %}Accept your invitation to start collaborating with your team on ChumaFlow.{% endblock %}
+
 {% block auth_content %}
-<div class="pt-4 pb-2">
-  <h5 class="card-title text-center pb-0 fs-4 fw-bold">
-    {% if expired %}Invite expired{% else %}Join {{ invitation.organization.name }}{% endif %}
-  </h5>
-  {% if not expired %}
-    <p class="text-center small text-muted">
-      Hi {{ invitation.full_name }} — set a username and password to get started as <strong>{{ invitation.role.name }}</strong>.
-    </p>
-  {% endif %}
-</div>
-
 {% if expired %}
-  <div class="rounded p-3 d-flex align-items-start gap-3"
-       style="background: #FDEBE7; border: 1px solid #E5A899; color: #8A2E1B;">
-    <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1" style="font-size: 1.15rem;"></i>
-    <div>
-      This invite link has already been used, revoked, or expired.
-      Ask the business owner to send you a new one.
+  <!-- Expired or Already Used Invitation -->
+  <div class="text-center py-2">
+    <div class="cf-kpi-icon gold mx-auto mb-3" style="width: 56px; height: 56px; font-size: 1.5rem;">
+      <i class="bi bi-clock-history"></i>
     </div>
+    <h1 class="h4 mb-2" style="font-weight: 800; color: var(--text-heading);">Invitation unavailable</h1>
+    <p class="small mb-4" style="color: var(--text-muted);">
+      This invitation link has expired, been revoked, or was already accepted. Ask the business owner to send you a fresh invite.
+    </p>
+    <a href="{% url 'login' %}" class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;">
+      <i class="bi bi-box-arrow-in-right"></i>
+      <span>Go to sign in</span>
+    </a>
   </div>
+
 {% else %}
-  <form method="post" class="row g-3">
-    {% csrf_token %}
+  <!-- Valid Invitation Header -->
+  <div class="mb-4">
+    <span class="cf-pill paid mb-2 d-inline-flex align-items-center gap-1">
+      <i class="bi bi-building"></i>
+      <span>{{ invitation.organization.name }}</span>
+    </span>
+    <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">
+      Join as {{ invitation.role.name }}
+    </h1>
+    <p class="small mb-0" style="color: var(--text-muted);">
+      Prepared for <strong style="color: var(--text-heading);">{{ invitation.full_name }}</strong>
+    </p>
+  </div>
 
-    {% if form.non_field_errors %}
-      <div class="col-12">
-        <div class="alert alert-danger d-flex align-items-start gap-2">
-          <i class="bi bi-exclamation-circle-fill mt-1"></i>
-          <div>{{ form.non_field_errors|striptags }}</div>
-        </div>
-      </div>
-    {% endif %}
-
-    {% for field in form %}
-      <div class="col-12">
-        <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
-          {{ field.label }}
-          {% if field.field.required %}<span class="text-danger">*</span>{% endif %}
-        </label>
-        {{ field }}
-        {% if field.errors %}
-          <div class="invalid-feedback d-block"><i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}</div>
-        {% endif %}
-        {% if field.help_text %}
-          <div class="form-text">{{ field.help_text|safe }}</div>
-        {% endif %}
-      </div>
-    {% endfor %}
-
-    <div class="col-12 mt-3">
-      <button type="submit" class="btn btn-primary w-100">
-        <i class="bi bi-check2-circle me-1"></i> Create my account
-      </button>
+  {% if error %}
+    <div class="alert alert-danger d-flex align-items-start gap-2 mb-3 rounded-3 small" role="alert">
+      <i class="bi bi-exclamation-circle-fill mt-1 flex-shrink-0"></i>
+      <div>{{ error }}</div>
     </div>
-  </form>
+  {% endif %}
+
+  {% if can_join_existing %}
+    <!-- Path A: Signed-in user joining with their existing account -->
+    <div class="p-3 rounded-3 mb-4" style="background: var(--bg-surface-alt); border: 1px solid var(--border-color);">
+      <div class="small" style="color: var(--text-muted);">Signed in as</div>
+      <div class="fw-bold" style="color: var(--text-heading);">@{{ request.user.username }}</div>
+      {% if request.user.email %}
+        <div class="small" style="color: var(--text-muted);">{{ request.user.email }}</div>
+      {% endif %}
+    </div>
+
+    <form method="post" class="d-grid gap-2">
+      {% csrf_token %}
+      <button type="submit" class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;">
+        <i class="bi bi-check2-circle"></i>
+        <span>Join with my account</span>
+      </button>
+    </form>
+
+    <form method="post" action="{% url 'logout' %}" class="text-center mt-3">
+      {% csrf_token %}
+      <span class="small" style="color: var(--text-muted);">Not you?</span>
+      <button type="submit" class="btn btn-link btn-sm p-0 fw-bold align-baseline"
+              style="color: var(--cf-flow-teal); text-decoration: none;">
+        Sign out first
+      </button>
+    </form>
+
+  {% else %}
+    <!-- Path B: New user creating credentials OR signing into an existing account -->
+    <form method="post" class="row g-3" novalidate>
+      {% csrf_token %}
+
+      {% if form.non_field_errors %}
+        <div class="col-12">
+          <div class="alert alert-danger d-flex align-items-start gap-2 mb-0 rounded-3 small" role="alert">
+            <i class="bi bi-exclamation-circle-fill mt-1 flex-shrink-0"></i>
+            <div>{{ form.non_field_errors|striptags }}</div>
+          </div>
+        </div>
+      {% endif %}
+
+      {% for field in form %}
+        <div class="col-12">
+          <label for="{{ field.id_for_label }}" class="form-label fw-semibold small">
+            {{ field.label }}
+            {% if field.field.required %}<span class="text-danger">*</span>{% endif %}
+          </label>
+          {% if field.name == "username" %}
+            <div class="input-group cf-at-group">
+              <span class="cf-at-prefix">@</span>
+              {{ field }}
+            </div>
+          {% else %}
+            {{ field }}
+          {% endif %}
+          {% if field.errors %}
+            <div class="invalid-feedback d-block small">
+              <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors.0 }}
+            </div>
+          {% endif %}
+          {% if field.help_text %}
+            <div class="form-text small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+          {% endif %}
+        </div>
+      {% endfor %}
+
+      <div class="col-12 mt-2">
+        <button type="submit" class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;">
+          <i class="bi bi-person-check"></i>
+          <span>Create account & join</span>
+        </button>
+      </div>
+    </form>
+
+    <div class="mt-4 pt-3 border-top text-center" style="border-color: var(--border-subtle) !important;">
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Already have a ChumaFlow account?
+        <a href="{% url 'login' %}?next={{ request.path|urlencode }}"
+           class="fw-bold"
+           style="color: var(--cf-flow-teal); text-decoration: none;">
+          Sign in to join
+        </a>
+      </p>
+    </div>
+  {% endif %}
 {% endif %}
 {% endblock %}

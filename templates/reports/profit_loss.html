@@ -1,180 +1,160 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Profit &amp; Loss{% endblock %}
-{% block content %}
+{% block title %}Profit & Loss — ChumaFlow{% endblock %}
 
-<div class="cf-filter-card">
-  <form method="get" class="row g-3 align-items-end">
-    <div class="col-md-3">
-      <label for="id_month" class="form-label">Month</label>
-      {{ form.month }}
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Profit & Loss</h1>
+      <span class="cf-pill neutral">{{ month }}/{{ year }} • MWK</span>
     </div>
-    <div class="col-md-3">
-      <label for="id_year" class="form-label">Year</label>
-      {{ form.year }}
-    </div>
-    <div class="col-md-auto">
-      <button type="submit" class="btn btn-primary">
-        <i class="bi bi-search me-1"></i> View
-      </button>
-    </div>
-    <div class="col-md-auto ms-md-auto">
-      <a href="{% url 'export_profit_loss_pdf' %}?month={{ month }}&year={{ year }}"
-         class="btn btn-danger btn-sm">
-        <i class="bi bi-filetype-pdf me-1"></i> PDF
-      </a>
-      <a href="{% url 'export_profit_loss_excel' %}?month={{ month }}&year={{ year }}"
-         class="btn btn-success btn-sm ms-1">
-        <i class="bi bi-file-earmark-excel me-1"></i> Excel
-      </a>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Monthly income statement, category expenses, and per-product profitability.
+    </p>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'export_profit_loss_pdf' %}?month={{ month }}&year={{ year }}" class="btn-cf-outline">
+      <i class="bi bi-file-earmark-pdf"></i>
+      <span>PDF</span>
+    </a>
+    <a href="{% url 'export_profit_loss_excel' %}?month={{ month }}&year={{ year }}" class="btn-cf-outline">
+      <i class="bi bi-file-earmark-excel"></i>
+      <span>Excel</span>
+    </a>
+    <a href="{% url 'reports_home' %}" class="btn-cf-outline">Reports</a>
+  </div>
+</div>
+
+<!-- Period Selector -->
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="get" class="row g-2 align-items-end" id="plFilterForm">
+    {% for field in form %}
+      <div class="col-6 col-md-3">
+        <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">{{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endfor %}
+    <div class="col-12 col-md-2">
+      <button type="submit" class="btn-cf-primary w-100">Update</button>
     </div>
   </form>
 </div>
 
-{% if unknown_cost_lines > 0 %}
-  <div class="alert alert-warning d-flex align-items-start gap-2">
-    <i class="bi bi-exclamation-triangle-fill mt-1"></i>
-    <div>
-      <strong>{{ unknown_cost_lines }} sale line{{ unknown_cost_lines|pluralize }}</strong>
-      ha{{ unknown_cost_lines|pluralize:"s,ve" }} no cost recorded.
-      Profit may be too high. Set cost prices in Inventory.
+<!-- Summary KPIs -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Revenue</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">{% money revenue %}</div>
     </div>
   </div>
-{% endif %}
-
-<div class="row g-4">
-  <div class="col-md-4">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Revenue</h5>
-        <div class="d-flex align-items-center">
-          <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-               style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-            <i class="bi bi-currency-dollar"></i>
-          </div>
-          <div>
-            <h6 class="mb-0">{% money revenue %}</h6>
-            {% if gross_margin is not None %}
-              <small class="text-muted">Margin: {{ gross_margin }}%</small>
-            {% endif %}
-          </div>
-        </div>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Gross Profit</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{% money gross_profit %}</div>
     </div>
   </div>
-
-  <div class="col-md-4">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Cost of Goods Sold</h5>
-        <div class="d-flex align-items-center">
-          <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-               style="background: #FDEBE7; color: #8A2E1B;">
-            <i class="bi bi-box-seam"></i>
-          </div>
-          <h6 class="mb-0">{% money cogs %}</h6>
-        </div>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Expenses</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-gold-dark);">{% money expenses %}</div>
     </div>
   </div>
-
-  <div class="col-md-4">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Gross Profit</h5>
-        <div class="d-flex align-items-center">
-          <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-               style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-            <i class="bi bi-graph-up-arrow"></i>
-          </div>
-          <h6 class="mb-0" style="color: var(--cf-flow-teal);">{% money gross_profit %}</h6>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-md-6">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Expenses</h5>
-        <div class="d-flex align-items-center">
-          <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-               style="background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
-            <i class="bi bi-receipt"></i>
-          </div>
-          <h6 class="mb-0">{% money expenses %}</h6>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-md-6">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Net Profit</h5>
-        <div class="d-flex align-items-center">
-          <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-               style="{% if net_profit >= 0 %}background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);{% else %}background: #FDEBE7; color: #8A2E1B;{% endif %}">
-            <i class="bi bi-pie-chart"></i>
-          </div>
-          <h6 class="mb-0 {% if net_profit < 0 %}text-danger{% endif %}">
-            {% money net_profit %}
-          </h6>
-        </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Net Profit</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: {% if net_profit >= 0 %}#15803D{% else %}#B91C1C{% endif %};">
+        {% money net_profit %}
       </div>
     </div>
   </div>
 </div>
 
-{% if expense_categories %}
-  <div class="card mt-4">
-    <div class="card-body">
-      <h5 class="card-title">Expenses by Category</h5>
-      <table class="table table-hover">
-        <thead>
-          <tr><th>Category</th><th class="text-end">Amount</th></tr>
-        </thead>
-        <tbody>
+<!-- Statement Table -->
+<div class="cf-card overflow-hidden mb-4">
+  <div class="p-3 p-md-4 border-bottom" style="border-color: var(--border-subtle) !important;">
+    <h2 class="h6 fw-bold mb-0">Statement Summary</h2>
+  </div>
+  <div class="table-responsive">
+    <table class="cf-table">
+      <tbody>
+        <tr>
+          <td data-label="Line" class="fw-bold" style="color: var(--text-heading);">Revenue</td>
+          <td data-label="Amount" class="text-end fw-bold tabular-nums">{% money revenue %}</td>
+        </tr>
+        <tr>
+          <td data-label="Line" class="text-muted">Cost of Goods Sold (COGS)</td>
+          <td data-label="Amount" class="text-end tabular-nums text-muted">{% money cogs %}</td>
+        </tr>
+        <tr>
+          <td data-label="Line" class="fw-bold" style="color: var(--text-heading);">Gross Profit</td>
+          <td data-label="Amount" class="text-end fw-bold tabular-nums" style="color: var(--cf-flow-teal);">{% money gross_profit %}</td>
+        </tr>
+        <tr>
+          <td data-label="Line" class="text-muted">Operating Expenses</td>
+          <td data-label="Amount" class="text-end tabular-nums text-muted">{% money expenses %}</td>
+        </tr>
+        <tr style="background: var(--bg-surface-hover);">
+          <td data-label="Line" class="fw-extrabold" style="font-weight: 800; color: var(--text-heading);">Net Profit</td>
+          <td data-label="Amount" class="text-end fw-extrabold tabular-nums" style="font-weight: 800;">{% money net_profit %}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-3 g-md-4">
+  <!-- Expenses by Category -->
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Expenses by Category</h2>
+      {% if expense_categories %}
+        <div class="d-flex flex-column gap-2">
           {% for row in expense_categories %}
-            <tr>
-              <td>{{ row.category__name|default:"Uncategorised" }}</td>
-              <td class="text-end money">{% money row.total %}</td>
-            </tr>
+            <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center" style="border-color: var(--border-subtle) !important;">
+              <span class="fw-semibold small">{{ row.category__name|default:"Uncategorized" }}</span>
+              <span class="fw-bold small tabular-nums">{% money row.total|default:0 %}</span>
+            </div>
           {% endfor %}
-        </tbody>
-      </table>
+        </div>
+      {% else %}
+        <div class="small text-muted">No expenses recorded in this period.</div>
+      {% endif %}
     </div>
   </div>
-{% endif %}
 
-{% if product_profit %}
-  <div class="card mt-4">
-    <div class="card-body">
-      <h5 class="card-title">Top Products by Profit</h5>
-      <table class="table table-hover">
-        <thead>
-          <tr>
-            <th>Product</th>
-            <th class="text-end">Qty</th>
-            <th class="text-end">Revenue</th>
-            <th class="text-end">Cost</th>
-            <th class="text-end">Profit</th>
-          </tr>
-        </thead>
-        <tbody>
+  <!-- Product Profit -->
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Profit by Product</h2>
+      {% if product_profit %}
+        <div class="d-flex flex-column gap-2">
           {% for row in product_profit %}
-            <tr>
-              <td>{{ row.product__name }}</td>
-              <td class="text-end">{{ row.qty }}</td>
-              <td class="text-end money">{% money row.revenue %}</td>
-              <td class="text-end money">{% money row.cost %}</td>
-              <td class="text-end money fw-bold">{% money row.profit %}</td>
-            </tr>
+            <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center" style="border-color: var(--border-subtle) !important;">
+              <span class="fw-semibold small">{{ row.product__name|default:row.name|default:"Item" }}</span>
+              <span class="fw-bold small tabular-nums" style="color: var(--cf-flow-teal);">
+                {% money row.profit|default:row.gross_profit|default:0 %}
+              </span>
+            </div>
           {% endfor %}
-        </tbody>
-      </table>
+        </div>
+      {% else %}
+        <div class="small text-muted">No product profit breakdown for this period.</div>
+      {% endif %}
     </div>
   </div>
-{% endif %}
+</div>
+{% endblock %}
 
+{% block extra_js %}
+<script>
+  (function () {
+    const f = document.getElementById("plFilterForm");
+    if (!f) return;
+    f.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    f.querySelectorAll("input:not([type='hidden'])").forEach((el) => el.classList.add("form-control"));
+  })();
+</script>
 {% endblock %}

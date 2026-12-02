@@ -1,56 +1,82 @@
 {% extends "base/base.html" %}
-{% block page_title %}Invite Employee{% endblock %}
+{% block title %}Invite Employee — ChumaFlow{% endblock %}
+
 {% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Invite Employee</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Generate a role-scoped invitation link for a new team member.
+    </p>
+  </div>
+  <a href="{% url 'team_list' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Team</span>
+  </a>
+</div>
 
 <div class="row justify-content-center">
-  <div class="col-lg-5 col-md-7">
-    <div class="card">
-      <div class="card-body">
-
-        <div class="rounded p-3 mb-4 d-flex align-items-start gap-2 small"
-             style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--cf-deep-teal);">
-          <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
-          <div>
-            This creates an invite link, not an account. Share it with your employee however you'd normally
-            reach them (WhatsApp, SMS, in person) — they'll pick their own username and password when they open it.
-          </div>
+  <div class="col-12 col-md-9 col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <div class="p-3 rounded-3 mb-4 d-flex align-items-start gap-2 small"
+           style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--cf-deep-teal);">
+        <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+        <div>
+          This creates a one-time invite link rather than a pre-set password. Share it over WhatsApp, SMS, or in person—your employee chooses their own credentials when accepting.
         </div>
-
-        <form method="post" class="row g-3">
-          {% csrf_token %}
-
-          {% if form.non_field_errors %}
-            <div class="col-12">
-              <div class="alert alert-danger">{{ form.non_field_errors|striptags }}</div>
-            </div>
-          {% endif %}
-
-          {% for field in form %}
-            <div class="col-12">
-              <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
-                {{ field.label }}
-                {% if field.field.required %}<span class="text-danger">*</span>{% endif %}
-              </label>
-              {{ field }}
-              {% if field.errors %}
-                <div class="invalid-feedback d-block"><i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}</div>
-              {% endif %}
-              {% if field.help_text %}
-                <div class="form-text">{{ field.help_text }}</div>
-              {% endif %}
-            </div>
-          {% endfor %}
-
-          <div class="col-12 mt-3 d-flex gap-2">
-            <button type="submit" class="btn btn-primary flex-grow-1">
-              <i class="bi bi-send me-1"></i> Create invite link
-            </button>
-            <a href="{% url 'team_list' %}" class="btn btn-outline-secondary">Cancel</a>
-          </div>
-        </form>
       </div>
+
+      <form method="post" class="row g-3" id="inviteEmployeeForm" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+          <div class="col-12">
+            <div class="alert alert-danger rounded-3 small mb-0">{{ form.non_field_errors|striptags }}</div>
+          </div>
+        {% endif %}
+
+        {% for field in form %}
+          <div class="col-12">
+            <label for="{{ field.id_for_label }}" class="form-label small fw-bold">
+              {{ field.label }}
+              {% if field.field.required %}<span class="text-danger">*</span>{% endif %}
+            </label>
+            {{ field }}
+            {% if field.errors %}
+              <div class="invalid-feedback d-block small">
+                <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}
+              </div>
+            {% endif %}
+            {% if field.help_text %}
+              <div class="form-text small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+            {% endif %}
+          </div>
+        {% endfor %}
+
+        <div class="col-12 mt-3 d-flex flex-column flex-sm-row gap-2">
+          <button type="submit" class="btn-cf-primary flex-grow-1 justify-content-center">
+            <i class="bi bi-send"></i>
+            <span>Create invite link</span>
+          </button>
+          <a href="{% url 'team_list' %}" class="btn-cf-outline justify-content-center">Cancel</a>
+        </div>
+      </form>
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById("inviteEmployeeForm");
+    if (!form) return;
+    form.querySelectorAll("select").forEach(function (el) {
+      el.classList.add("form-select");
+    });
+    form.querySelectorAll("input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea").forEach(function (el) {
+      el.classList.add("form-control");
+    });
+  })();
+</script>
 {% endblock %}

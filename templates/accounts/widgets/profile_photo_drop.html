@@ -2,78 +2,215 @@
 Drag-and-drop profile photo widget — rendered by
 accounts.forms.ProfilePhotoWidget.
 
-  Styles:    static/css/app.css  →  section "29. Profile photo dropzone"
-  Behaviour: static/js/app.js    →  "Block 4 — CHUMAFLOW profile photo dropzone"
+  Styles:    static/css/app.css  ->  section "29. Profile photo dropzone"
+  Behaviour: static/js/app.js    ->  "Block 4 — CHUMAFLOW profile photo dropzone"
 
 Path resolution note: the widget's template_name is
 "accounts/widgets/profile_photo_drop.html", which resolves through the
 full TEMPLATES configuration (DIRS + APP_DIRS) once
 FORM_RENDERER = 'django.forms.renderers.TemplatesSetting' is set in
-config/settings.py. That means this file may live at either:
-    <project>/accounts/templates/accounts/widgets/profile_photo_drop.html
-    <project>/templates/accounts/widgets/profile_photo_drop.html
+config/settings.py.
 
 The native file input stays in the DOM (visually hidden via the
 .cf-photo-drop__input class, NOT display:none) so the form still works
 with JS disabled and stays accessible to screen readers. The whole
 circle is a label pointing at that input, so clicking anywhere on it
 opens the OS file picker natively.
-
-Comment-syntax reminder: Django's single-line comment form cannot span
-multiple lines — anything longer than one line must use the block
-form used at the top of this file. Block comments do NOT nest, so this
-header must never contain the literal open/close tag pair it is
-describing.
 {% endcomment %}
+
+<style>
+  .cf-photo-drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.7rem;
+    padding: 0.85rem;
+    border-radius: 14px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface-alt);
+    transition: border-color 180ms ease, background-color 180ms ease;
+  }
+
+  @media (min-width: 576px) {
+    .cf-photo-drop {
+      flex-direction: row;
+      align-items: center;
+      text-align: left;
+      gap: 1rem;
+      padding: 0.9rem 1rem;
+    }
+  }
+
+  .cf-photo-drop__canvas {
+    position: relative;
+    width: 84px;
+    height: 84px;
+    flex-shrink: 0;
+  }
+
+  .cf-photo-drop__zone {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    overflow: hidden;
+    border: 2px dashed var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-heading);
+    transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  }
+
+  .cf-photo-drop__zone:hover,
+  .cf-photo-drop__zone:focus-visible {
+    border-color: var(--cf-flow-teal);
+    box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.16);
+    outline: none;
+  }
+
+  .cf-photo-drop.is-dragover .cf-photo-drop__zone {
+    border-style: solid;
+    border-color: var(--cf-flow-teal);
+    transform: scale(1.03);
+  }
+
+  .cf-photo-drop__preview {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+
+  .cf-photo-drop.has-photo .cf-photo-drop__preview {
+    opacity: 1;
+  }
+
+  .cf-photo-drop__empty {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+
+  .cf-photo-drop__empty i {
+    font-size: 1.15rem;
+    color: var(--cf-flow-teal);
+  }
+
+  .cf-photo-drop.has-photo .cf-photo-drop__empty {
+    display: none;
+  }
+
+  .cf-photo-drop__overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1rem;
+    background: rgba(10, 25, 28, 0.65);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+
+  .cf-photo-drop.has-photo .cf-photo-drop__zone:hover .cf-photo-drop__overlay,
+  .cf-photo-drop.has-photo .cf-photo-drop__zone:focus-visible .cf-photo-drop__overlay {
+    opacity: 1;
+  }
+
+  .cf-photo-drop__remove {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    z-index: 3;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-heading);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  }
+
+  .cf-photo-drop__remove:hover,
+  .cf-photo-drop__remove:focus-visible {
+    background: #dc3545;
+    border-color: #dc3545;
+    color: #fff;
+    outline: none;
+  }
+
+  .cf-photo-drop__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+
+  .cf-photo-drop__filename {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text-heading);
+    word-break: break-word;
+  }
+
+  .cf-photo-drop__help {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+</style>
 
 <div class="cf-photo-drop{% if widget.is_initial %} has-photo{% endif %}"
      data-cf-photo-drop>
 
-  {% comment %}
-  Square canvas. Wraps just the circle so the remove button's absolute
-  positioning is relative to the dropzone, not the wider meta row below.
-  {% endcomment %}
   <div class="cf-photo-drop__canvas">
 
     <label for="{{ widget.attrs.id }}"
            class="cf-photo-drop__zone"
            tabindex="0">
 
-      {% comment %}
-      Live preview. Server-side: the currently-saved photo. JS overwrites
-      background-image when a new file is picked or dropped, and toggles
-      .has-photo to fade it in.
-      {% endcomment %}
       <span class="cf-photo-drop__preview"
             data-cf-photo-preview
             {% if widget.is_initial %}style="background-image: url('{{ widget.value.url }}')"{% endif %}></span>
 
-      {# Empty state — hidden by CSS once .has-photo is present. #}
       <span class="cf-photo-drop__empty" aria-hidden="true">
         <i class="bi bi-camera-fill"></i>
         <span class="cf-photo-drop__hint">Add photo</span>
       </span>
 
-      {# Hover / focus overlay — only visible when a photo is present. #}
       <span class="cf-photo-drop__overlay" aria-hidden="true">
         <i class="bi bi-arrow-repeat"></i>
         <span>Change</span>
       </span>
     </label>
 
-    {% comment %}
-    The actual form control. attrs.html dumps widget.attrs, which
-    includes id, class="cf-photo-drop__input", and accept.
-    {% endcomment %}
     <input type="{{ widget.type }}"
            name="{{ widget.name }}"
            {% include "django/forms/widgets/attrs.html" %}>
 
-    {% comment %}
-    Remove button — only rendered when a photo is already saved. Toggles
-    the hidden "clear" checkbox that Django's ClearableFileInput uses to
-    signal "delete the stored file".
-    {% endcomment %}
     {% if widget.is_initial %}
       <button type="button"
               class="cf-photo-drop__remove"
@@ -93,15 +230,11 @@ describing.
 
   </div>
 
-  {% comment %}
-  Filename feedback + allowed-formats hint. JS updates the filename
-  span live as the user picks / drops files.
-  {% endcomment %}
   <div class="cf-photo-drop__meta">
     <span class="cf-photo-drop__filename" data-cf-photo-filename>
-      {% if widget.is_initial %}Current photo{% endif %}
+      {% if widget.is_initial %}Current photo{% else %}No photo selected{% endif %}
     </span>
-    <span class="cf-photo-drop__help">JPG, PNG · max 5 MB</span>
+    <span class="cf-photo-drop__help">JPG, PNG, or WEBP · max 5 MB · click or drag</span>
   </div>
 
 </div>

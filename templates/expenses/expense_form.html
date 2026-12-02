@@ -1,66 +1,118 @@
 {% extends "base/base.html" %}
-{% block page_title %}{% if form.instance.pk %}Edit{% else %}Add{% endif %} Expense{% endblock %}
+{% block title %}{% if object %}Edit Expense{% else %}Record Expense{% endif %} — ChumaFlow{% endblock %}
+
 {% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">{% if object %}Edit Expense{% else %}Record Expense{% endif %}</h1>
+      <span class="cf-pill neutral">Operating Cost • MWK</span>
+    </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      {% if object %}Update expense details; supplier balances automatically refresh.{% else %}Log a cash, mobile money, or credit business expense.{% endif %}
+    </p>
+  </div>
 
-<div class="row justify-content-center">
-  <div class="col-md-8 col-lg-6">
-    <div class="card shadow-sm">
-      <div class="card-body">
-        <form method="post" novalidate>
-          {% csrf_token %}
+  <a href="{% url 'expense_list' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Expenses</span>
+  </a>
+</div>
 
-          <datalist id="expense-category-options">
-            {% for name in form.category_names %}
-              <option value="{{ name }}"></option>
-            {% endfor %}
-          </datalist>
+<div class="row g-3 g-md-4">
+  <div class="col-lg-8">
+    <form method="post" class="cf-card p-3 p-md-4 cf-enhance-form" id="expenseForm">
+      {% csrf_token %}
 
-          {% for field in form %}
-            {% if field.field.widget.input_type == "checkbox" %}
-              <div class="form-check mb-3">
-                {{ field }}
-                <label for="{{ field.id_for_label }}" class="form-check-label fw-semibold">
-                  {{ field.label }}
-                </label>
-                {% if field.errors %}
-                  <div class="text-danger small mt-1">
-                    <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}
-                  </div>
-                {% endif %}
-                {% if field.help_text %}
-                  <div class="form-text mt-1">{{ field.help_text }}</div>
-                {% endif %}
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger rounded-3 mb-3">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="row g-3">
+        {% for field in form %}
+          <div class="{% if field.field.widget.input_type == 'checkbox' %}col-12{% else %}col-sm-6{% endif %}">
+            {% if field.field.widget.input_type == 'checkbox' %}
+              <div class="p-3 rounded-3 border d-flex align-items-center justify-content-between gap-3" style="border-color: var(--border-color) !important; background: var(--bg-surface-hover);">
+                <div>
+                  <label for="{{ field.id_for_label }}" class="form-check-label fw-bold small mb-0" style="color: var(--text-heading);">
+                    {{ field.label }}
+                  </label>
+                  {% if field.help_text %}
+                    <div class="small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+                  {% endif %}
+                </div>
+                <div class="form-check form-switch m-0">
+                  {{ field }}
+                </div>
               </div>
             {% else %}
-              <div class="mb-3">
-                <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
-                  {{ field.label }}
-                  {% if field.field.required %}<span class="text-danger">*</span>{% endif %}
-                </label>
-                {{ field }}
-                {% if field.errors %}
-                  <div class="text-danger small mt-1">
-                    <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}
-                  </div>
-                {% endif %}
-                {% if field.help_text %}
-                  <div class="form-text mt-1">{{ field.help_text }}</div>
-                {% endif %}
-              </div>
+              <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">
+                {{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}
+              </label>
+              {{ field }}
+              {% if field.help_text %}
+                <div class="form-text small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+              {% endif %}
             {% endif %}
-          {% endfor %}
 
-          <div class="d-flex gap-2 mt-4">
-            <button type="submit" class="btn btn-primary flex-grow-1">
-              <i class="bi bi-check2-circle me-1"></i>
-              {% if form.instance.pk %}Update Expense{% else %}Save Expense{% endif %}
-            </button>
-            <a href="{% url 'expense_list' %}" class="btn btn-outline-secondary">Cancel</a>
+            {% for err in field.errors %}
+              <div class="text-danger small mt-1"><i class="bi bi-exclamation-circle me-1"></i>{{ err }}</div>
+            {% endfor %}
           </div>
-        </form>
+        {% endfor %}
       </div>
+
+      <div class="d-flex flex-wrap gap-2 mt-4 pt-3 border-top" style="border-color: var(--border-subtle) !important;">
+        <button type="submit" class="btn-cf-primary flex-grow-1 flex-sm-grow-0" style="min-height: 46px; padding: 0 24px;">
+          <i class="bi bi-check2-circle"></i>
+          <span>{% if object %}Save Changes{% else %}Save Expense{% endif %}</span>
+        </button>
+        <a href="{% url 'expense_list' %}" class="btn-cf-outline">Cancel</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="cf-card p-3 p-md-4">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h2 class="h6 fw-bold mb-0">Expense Preview</h2>
+        <span class="cf-kpi-icon coral"><i class="bi bi-receipt"></i></span>
+      </div>
+      <div class="p-3 rounded-3" style="background: var(--bg-surface-alt);">
+        <div class="small text-muted mb-1">Amount</div>
+        <div class="h4 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--text-heading);" id="expAmountPreview">
+          MK 0
+        </div>
+      </div>
+      <p class="small text-muted mt-3 mb-0">
+        Voided expenses are never deleted—they stay in your audit log and are excluded from Profit & Loss reports.
+      </p>
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById("expenseForm");
+    if (!form) return;
+    form.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    form.querySelectorAll("input[type='checkbox']").forEach((el) => el.classList.add("form-check-input"));
+    form.querySelectorAll("input:not([type='hidden']):not([type='checkbox']), textarea").forEach((el) => {
+      el.classList.add("form-control");
+      if (el.type === "number" || el.name === "amount") el.classList.add("tabular-nums");
+    });
+
+    const amtInput = form.querySelector("[name='amount']");
+    const preview = document.getElementById("expAmountPreview");
+    function syncAmt() {
+      if (!amtInput || !preview) return;
+      const val = parseFloat(amtInput.value || 0) || 0;
+      preview.textContent = "MK " + Math.round(val).toLocaleString("en-US");
+    }
+    if (amtInput) amtInput.addEventListener("input", syncAmt);
+    syncAmt();
+  })();
+</script>
 {% endblock %}

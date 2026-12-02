@@ -1,8 +1,8 @@
-<select name="product" id="id_product" class="form-select">
+<select name="product" class="form-select" required>
   <option value="">Select product…</option>
   {% for p in products %}
-    <option value="{{ p.id }}" {% if preselected == p.id %}selected{% endif %}>
-      {{ p.name }}
+    <option value="{{ p.pk }}" {% if preselected == p.pk %}selected{% endif %}>
+      {{ p.name }} ({{ p.stock_quantity }} in stock)
     </option>
   {% endfor %}
 </select>

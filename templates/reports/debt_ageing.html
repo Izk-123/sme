@@ -1,104 +1,61 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Debt Ageing{% endblock %}
-{% block content %}
+{% block title %}Debt Ageing — ChumaFlow{% endblock %}
 
-<div class="row g-3 mb-4">
-  <div class="col-md-3">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="small text-muted text-uppercase fw-semibold">Current</div>
-        <div class="h4 mb-0 fw-bold text-success">{% money totals.current %}</div>
-      </div>
-    </div>
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Customer Debt Ageing</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Reconciled ageing buckets per customer against outstanding balances.
+    </p>
   </div>
-  <div class="col-md-3">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="small text-muted text-uppercase fw-semibold">1–30 days</div>
-        <div class="h4 mb-0 fw-bold" style="color: var(--cf-gold-dark);">
-          {% money totals.1_30 %}
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="small text-muted text-uppercase fw-semibold">31–60 days</div>
-        <div class="h4 mb-0 fw-bold" style="color: #A85C22;">
-          {% money totals.31_60 %}
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="small text-muted text-uppercase fw-semibold">61+ days</div>
-        <div class="h4 mb-0 fw-bold text-danger">{% money totals.61_plus %}</div>
-      </div>
-    </div>
-  </div>
+  <a href="{% url 'reports_home' %}" class="btn-cf-outline">Reports</a>
 </div>
 
-<div class="card">
-  <div class="card-body">
-    <h5 class="card-title">Receivables by Customer</h5>
-    <table class="table table-hover">
+<div class="cf-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="cf-table">
       <thead>
         <tr>
           <th>Customer</th>
           <th class="text-end">Current</th>
-          <th class="text-end">1–30</th>
-          <th class="text-end">31–60</th>
-          <th class="text-end">61+</th>
-          <th class="text-end">Opening / Credit</th>
+          <th class="text-end">1–30d</th>
+          <th class="text-end">31–60d</th>
+          <th class="text-end">61+d</th>
+          <th class="text-end">Opening / Other</th>
           <th class="text-end">Total Owed</th>
         </tr>
       </thead>
       <tbody>
-        {% for row in rows %}
+        {% for r in rows %}
           <tr>
-            <td class="fw-bold">{{ row.customer.name }}</td>
-            <td class="text-end money">{% money row.current %}</td>
-            <td class="text-end money">{% money row.1_30 %}</td>
-            <td class="text-end money">{% money row.31_60 %}</td>
-            <td class="text-end money text-danger">{% money row.61_plus %}</td>
-            <td class="text-end money text-muted">{% money row.prior_or_opening %}</td>
-            <td class="text-end money fw-bold">{% money row.total_owed %}</td>
+            <td data-label="Customer" class="fw-bold">{{ r.customer.name }}</td>
+            <td data-label="Current" class="text-end tabular-nums">{% money r.current %}</td>
+            <td data-label="1–30d" class="text-end tabular-nums">{% money r.1_30 %}</td>
+            <td data-label="31–60d" class="text-end tabular-nums">{% money r.31_60 %}</td>
+            <td data-label="61+d" class="text-end tabular-nums text-danger fw-semibold">{% money r.61_plus %}</td>
+            <td data-label="Opening" class="text-end tabular-nums text-muted">{% money r.prior_or_opening %}</td>
+            <td data-label="Total Owed" class="text-end fw-bold tabular-nums">{% money r.total_owed %}</td>
           </tr>
         {% empty %}
-          <tr>
-            <td colspan="7" class="text-center text-muted py-4">
-              <i class="bi bi-check-circle text-success me-2"></i>
-              No outstanding balances. Everyone's paid up.
-            </td>
-          </tr>
+          <tr><td colspan="7" class="text-center py-5 text-muted">No open customer balances.</td></tr>
         {% endfor %}
       </tbody>
       {% if rows %}
         <tfoot>
-          <tr style="border-top: 2px solid var(--border-color);">
-            <th>Totals</th>
-            <th class="text-end money">{% money totals.current %}</th>
-            <th class="text-end money">{% money totals.1_30 %}</th>
-            <th class="text-end money">{% money totals.31_60 %}</th>
-            <th class="text-end money">{% money totals.61_plus %}</th>
-            <th class="text-end money">{% money totals.prior_or_opening %}</th>
-            <th class="text-end money">{% money totals.total_owed %}</th>
+          <tr style="background: var(--bg-surface-alt); font-weight: 800;">
+            <td class="p-3">Totals</td>
+            <td class="p-3 text-end tabular-nums">{% money totals.current %}</td>
+            <td class="p-3 text-end tabular-nums">{% money totals.1_30 %}</td>
+            <td class="p-3 text-end tabular-nums">{% money totals.31_60 %}</td>
+            <td class="p-3 text-end tabular-nums text-danger">{% money totals.61_plus %}</td>
+            <td class="p-3 text-end tabular-nums">{% money totals.prior_or_opening %}</td>
+            <td class="p-3 text-end tabular-nums">{% money totals.total_owed %}</td>
           </tr>
         </tfoot>
       {% endif %}
     </table>
-
-    <p class="small text-muted mt-3 mb-0">
-      <strong>Opening / Credit</strong> reconciles each row against the
-      customer's authoritative balance. It holds any opening balance
-      carried over from before ChumaFlow, minus any payments the
-      customer has made but hasn't been allocated to a sale yet.
-    </p>
   </div>
 </div>
-
 {% endblock %}

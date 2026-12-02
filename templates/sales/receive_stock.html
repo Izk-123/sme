@@ -1,202 +1,166 @@
 {% extends "base/base.html" %}
-{% block page_title %}Receive Stock{% endblock %}
+{% load money %}
+{% block title %}Receive Stock — ChumaFlow{% endblock %}
+
 {% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Receive Stock</h1>
+      <span class="cf-pill neutral">Stock Intake • MWK</span>
+    </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Log incoming supplier deliveries and automatically update weighted average cost.
+    </p>
+  </div>
 
-<div class="row justify-content-center">
-  <div class="col-md-8 col-lg-6">
-    <div class="card shadow-sm border-0">
-      <div class="card-body">
-        <form method="post" id="receive-form">
-          {% csrf_token %}
+  <a href="{% url 'inventory_list' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Inventory</span>
+  </a>
+</div>
 
-          {% if form.non_field_errors %}
-            <div class="alert alert-danger d-flex align-items-start gap-2 mb-3">
-              <i class="bi bi-exclamation-triangle-fill mt-1"></i>
-              <div>{{ form.non_field_errors|striptags }}</div>
-            </div>
-          {% endif %}
+<div class="row g-3 g-md-4">
+  <div class="col-lg-8">
+    <form method="post" class="cf-card p-3 p-md-4" id="receiveStockForm">
+      {% csrf_token %}
 
-          <!-- Barcode scan -->
-          <div class="mb-3">
-            <label for="barcode-input" class="form-label fw-semibold">
-              <i class="bi bi-upc-scan me-1"></i> Scan barcode
-              <span class="text-muted fw-normal">(optional)</span>
-            </label>
-            <div class="input-group">
-              <input type="text" id="barcode-input" class="form-control"
-                     placeholder="Scan or type barcode…"
-                     hx-get="{% url 'barcode_scan_product' %}"
-                     hx-trigger="change"
-                     hx-target="#product-select-wrapper"
-                     hx-swap="outerHTML">
-              <button type="button" class="btn btn-outline-primary" id="scan-barcode-btn"
-                      title="Scan barcode">
-                <i class="bi bi-camera"></i>
-              </button>
-            </div>
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger rounded-3 mb-3">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="row g-3">
+        <!-- Product Selection -->
+        <div class="col-12">
+          <label for="{{ form.product.id_for_label }}" class="form-label small fw-bold mb-1">
+            Product <span class="text-danger">*</span>
+          </label>
+          {{ form.product }}
+          {% for err in form.product.errors %}
+            <div class="text-danger small mt-1">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        <!-- Quantity & Unit Cost -->
+        <div class="col-sm-6">
+          <label for="{{ form.quantity.id_for_label }}" class="form-label small fw-bold mb-1">
+            Quantity Received <span class="text-danger">*</span>
+          </label>
+          {{ form.quantity }}
+          {% for err in form.quantity.errors %}
+            <div class="text-danger small mt-1">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        <div class="col-sm-6">
+          <label for="{{ form.unit_cost.id_for_label }}" class="form-label small fw-bold mb-1">
+            Unit Buying Cost (MK) <span class="text-danger">*</span>
+          </label>
+          {{ form.unit_cost }}
+          {% for err in form.unit_cost.errors %}
+            <div class="text-danger small mt-1">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        <div class="col-12"><hr class="my-1" style="border-color: var(--border-subtle);" /></div>
+
+        <!-- Supplier & Payment -->
+        <div class="col-sm-6">
+          <label for="{{ form.supplier.id_for_label }}" class="form-label small fw-bold mb-1">
+            Supplier (Optional)
+          </label>
+          {{ form.supplier }}
+          <div class="form-text small" style="color: var(--text-muted);">
+            Select a supplier to track delivery balance.
           </div>
+          {% for err in form.supplier.errors %}
+            <div class="text-danger small mt-1">{{ err }}</div>
+          {% endfor %}
+        </div>
 
-          <!-- Product select -->
-          <div id="product-select-wrapper" class="mb-3">
-            <label for="id_product" class="form-label fw-semibold">
-              Product <span class="text-danger">*</span>
-            </label>
-            {% include "sales/_product_select.html" with products=form.fields.product.queryset preselected=form.instance.product_id %}
-            {% if form.product.errors %}
-              <div class="text-danger small mt-1">{{ form.product.errors|striptags }}</div>
-            {% endif %}
+        <div class="col-sm-6">
+          <label for="{{ form.paid_now.id_for_label }}" class="form-label small fw-bold mb-1">
+            Amount Paid on Delivery (MK)
+          </label>
+          {{ form.paid_now }}
+          <div class="form-text small" style="color: var(--text-muted);">
+            Leave 0 if bought on supplier credit.
           </div>
+          {% for err in form.paid_now.errors %}
+            <div class="text-danger small mt-1">{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
 
-          <!-- Live stock preview -->
-          <div id="stock-preview" class="alert d-none"
-               style="background: var(--cf-flow-teal-soft); border-color: var(--cf-flow-teal); color: var(--cf-deep-teal);">
-            <div class="d-flex justify-content-between">
-              <span><strong>Current:</strong> <span id="current-stock">0</span></span>
-              <i class="bi bi-arrow-right"></i>
-              <span><strong>After:</strong> <span id="new-stock">0</span></span>
-            </div>
-          </div>
+      <div class="d-flex flex-wrap gap-2 mt-4 pt-2">
+        <button type="submit" class="btn-cf-primary flex-grow-1 flex-sm-grow-0" style="min-height: 46px; padding: 0 24px;">
+          <i class="bi bi-box-arrow-in-down"></i>
+          <span>Confirm Stock Intake</span>
+        </button>
+        <a href="{% url 'inventory_list' %}" class="btn-cf-outline">Cancel</a>
+      </div>
+    </form>
+  </div>
 
-          <!-- Quantity -->
-          <div class="mb-3">
-            <label for="id_quantity" class="form-label fw-semibold">
-              Quantity to receive <span class="text-danger">*</span>
-            </label>
-            {{ form.quantity }}
-            <div class="form-text">Enter the number of units you are adding.</div>
-            {% if form.quantity.errors %}
-              <div class="text-danger small mt-1">{{ form.quantity.errors|striptags }}</div>
-            {% endif %}
-          </div>
+  <!-- Live Delivery Summary Card -->
+  <div class="col-lg-4">
+    <div class="cf-card p-3 p-md-4">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h2 class="h6 fw-bold mb-0">Delivery Summary</h2>
+        <span class="cf-kpi-icon teal"><i class="bi bi-calculator"></i></span>
+      </div>
 
-          <!-- Unit cost (REQUIRED now).
-               This is what you paid PER UNIT on this delivery. It's
-               separate from the product's rolling average cost — that
-               one is what profit uses, this one is what the supplier
-               balance uses. -->
-          <div class="mb-3">
-            <label for="id_unit_cost" class="form-label fw-semibold">
-              Cost per unit <span class="text-danger">*</span>
-            </label>
-            {{ form.unit_cost }}
-            {% if form.unit_cost.errors %}
-              <div class="text-danger small mt-1">{{ form.unit_cost.errors|striptags }}</div>
-            {% endif %}
-            {% if form.unit_cost.help_text %}
-              <div class="form-text">{{ form.unit_cost.help_text }}</div>
-            {% endif %}
-          </div>
+      <div class="p-3 rounded-3 mb-3" style="background: var(--bg-surface-alt);">
+        <div class="small text-muted mb-1">Total Intake Cost</div>
+        <div class="h4 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);" id="intakeTotalCost">
+          MK 0
+        </div>
+      </div>
 
-          <!-- Supplier -->
-          <div class="mb-3">
-            <label for="id_supplier" class="form-label fw-semibold">
-              Supplier <span class="text-muted fw-normal">(optional)</span>
-            </label>
-            {{ form.supplier }}
-            {% if form.supplier.errors %}
-              <div class="text-danger small mt-1">{{ form.supplier.errors|striptags }}</div>
-            {% endif %}
-          </div>
+      <div class="d-flex justify-content-between align-items-center small py-2 border-bottom" style="border-color: var(--border-subtle) !important;">
+        <span class="text-muted">Paid Now</span>
+        <span class="fw-bold tabular-nums" id="intakePaidNow">MK 0</span>
+      </div>
 
-          <!-- Paid now.
-               How much of the delivery you settled on the spot. The
-               remainder becomes what you owe the supplier. Leave 0
-               for a delivery that's entirely on credit. -->
-          <div class="mb-3">
-            <label for="id_paid_now" class="form-label fw-semibold">
-              Paid now <span class="text-muted fw-normal">(optional)</span>
-            </label>
-            {{ form.paid_now }}
-            {% if form.paid_now.errors %}
-              <div class="text-danger small mt-1">{{ form.paid_now.errors|striptags }}</div>
-            {% endif %}
-            {% if form.paid_now.help_text %}
-              <div class="form-text">{{ form.paid_now.help_text }}</div>
-            {% endif %}
-          </div>
-
-          <div class="d-flex gap-2 mt-4">
-            <button type="submit" class="btn btn-primary flex-grow-1" id="submit-btn">
-              <i class="bi bi-box-seam me-1"></i> Receive Stock
-            </button>
-            <a href="{% url 'inventory_list' %}" class="btn btn-outline-secondary">Cancel</a>
-          </div>
-        </form>
-
-        <div id="camera-container" style="display:none; max-width: 400px; margin: 15px auto;"></div>
+      <div class="d-flex justify-content-between align-items-center small py-2">
+        <span class="text-muted">Added to Supplier Debt</span>
+        <span class="fw-bold tabular-nums" style="color: var(--cf-gold-dark);" id="intakeBalanceDue">MK 0</span>
       </div>
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
 <script>
-  document.addEventListener('DOMContentLoaded', function () {
-    const productSelect    = document.getElementById('id_product');
-    const quantityInput    = document.getElementById('id_quantity');
-    const stockPreview     = document.getElementById('stock-preview');
-    const currentStockSpan = document.getElementById('current-stock');
-    const newStockSpan     = document.getElementById('new-stock');
+  (function () {
+    const form = document.getElementById("receiveStockForm");
+    if (!form) return;
 
-    function updateStockPreview() {
-      if (!productSelect) return;
-      const selected = productSelect.options[productSelect.selectedIndex];
-      if (!selected || !selected.value) {
-        stockPreview.classList.add('d-none');
-        return;
-      }
-      const currentStock = parseInt(selected.dataset.stock) || 0;
-      const qty = parseInt(quantityInput.value) || 0;
-      currentStockSpan.textContent = currentStock;
-      newStockSpan.textContent = currentStock + qty;
-      stockPreview.classList.remove('d-none');
+    // Ensure Django form widgets receive Bootstrap styling
+    form.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    form.querySelectorAll("input:not([type='hidden'])").forEach((el) => el.classList.add("form-control", "tabular-nums"));
+
+    const qtyEl = form.querySelector("[name='quantity']");
+    const costEl = form.querySelector("[name='unit_cost']");
+    const paidEl = form.querySelector("[name='paid_now']");
+
+    const fmt = (n) => "MK " + Math.round(Math.max(0, n)).toLocaleString("en-US");
+
+    function updateSummary() {
+      const qty = parseFloat(qtyEl?.value || 0) || 0;
+      const cost = parseFloat(costEl?.value || 0) || 0;
+      const paid = parseFloat(paidEl?.value || 0) || 0;
+      const total = qty * cost;
+      const balance = Math.max(0, total - paid);
+
+      document.getElementById("intakeTotalCost").textContent = fmt(total);
+      document.getElementById("intakePaidNow").textContent = fmt(paid);
+      document.getElementById("intakeBalanceDue").textContent = fmt(balance);
     }
 
-    if (productSelect) {
-      productSelect.addEventListener('change', updateStockPreview);
-      quantityInput.addEventListener('input', updateStockPreview);
-      updateStockPreview();
-    }
-
-    const scanBtn = document.getElementById('scan-barcode-btn');
-    const cameraContainer = document.getElementById('camera-container');
-    let html5QrCode = null;
-
-    if (scanBtn) {
-      scanBtn.addEventListener('click', function () {
-        if (cameraContainer.style.display === 'none') {
-          cameraContainer.style.display = 'block';
-          html5QrCode = new Html5Qrcode("camera-container");
-          html5QrCode.start(
-            { facingMode: "environment" },
-            { fps: 10, qrbox: { width: 250, height: 150 } },
-            function (decodedText) {
-              document.getElementById('barcode-input').value = decodedText;
-              document.getElementById('barcode-input').dispatchEvent(new Event('change'));
-              html5QrCode.stop().then(() => {
-                cameraContainer.style.display = 'none';
-                html5QrCode.clear();
-              });
-            }
-          ).catch(err => alert('Camera not available: ' + err));
-        } else {
-          html5QrCode.stop().then(() => {
-            cameraContainer.style.display = 'none';
-            html5QrCode.clear();
-          });
-        }
-      });
-    }
-
-    document.body.addEventListener('htmx:afterSwap', function (evt) {
-      if (evt.detail.target.id === 'product-select-wrapper') {
-        const newSelect = document.getElementById('id_product');
-        if (newSelect) {
-          newSelect.addEventListener('change', updateStockPreview);
-          updateStockPreview();
-        }
-      }
-    });
-  });
+    form.addEventListener("input", updateSummary);
+    updateSummary();
+  })();
 </script>
-
 {% endblock %}

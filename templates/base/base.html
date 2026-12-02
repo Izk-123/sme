@@ -3,24 +3,16 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
-    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>{% block title %}ChumaFlow{% endblock %}</title>
 
-    <!-- ==================== THEME SETUP (Prevents Flash) ==================== -->
     <script>
       (function () {
         const saved = localStorage.getItem("sme-theme");
-        const theme =
-          saved ||
-          (window.matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light");
+        const theme = saved || "light";
         document.documentElement.setAttribute("data-theme", theme);
       })();
     </script>
-
-    <title>{% block title %}ChumaFlow{% endblock %}</title>
-    <meta content="Simple business software for Malawian SMEs." name="description" />
-    <meta content="sales, stock, customers, expenses, Malawi, SME, business" name="keywords" />
 
     <!-- ==================== FAVICON ==================== -->
     <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}" />
@@ -32,384 +24,314 @@
     <link rel="manifest" href="{% static 'manifest.json' %}" />
     <meta name="theme-color" content="#12A5A0" />
 
-    <!-- ==================== GOOGLE FONTS ==================== -->
-    <link href="https://fonts.googleapis.com/css?family=Open+Sans:300,300i,400,400i,600,600i,700,700i|Nunito:300,300i,400,400i,600,600i,700,700i|Poppins:300,300i,400,400i,500,500i,600,600i,700,700i" rel="stylesheet" />
-
-    <!-- ==================== VENDOR CSS (CDN) ==================== -->
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800&family=Open+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.snow.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.bubble.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/simple-datatables@7.1.0/dist/style.css" rel="stylesheet" />
-
-    <!-- ==================== MAIN CSS ==================== -->
     <link href="{% static 'css/app.css' %}" rel="stylesheet" />
+    {% block extra_css %}{% endblock %}
   </head>
 
   <body>
-    <!-- ========================= HEADER ========================= -->
-    <header id="header" class="header fixed-top d-flex align-items-center px-3">
-      <div class="d-flex align-items-center">
-        <a href="{% url 'home' %}" class="logo d-flex align-items-center me-3" aria-label="ChumaFlow home">
-          <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true" class="me-2">
-            <rect width="36" height="36" rx="10" fill="#12A5A0"/>
-            <path d="M24.5 12A9 9 0 1 0 24.5 24" fill="none" stroke="#F5B82E" stroke-width="4" stroke-linecap="round"/>
-            <path d="M13.5 19c1.6-2.4 3.2-2.4 4.8 0s3.2 2.4 4.8 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+    <div class="cf-backdrop" id="sidebarBackdrop"></div>
+
+    <!-- Top Header -->
+    <header class="cf-header">
+      <div class="cf-brand">
+        <button class="cf-sidebar-toggle" id="sidebarToggle" aria-label="Toggle navigation drawer">
+          <i class="bi bi-list"></i>
+        </button>
+        <a href="{% url 'home' %}" class="d-flex align-items-center gap-2">
+          <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#12A5A0" />
+            <path d="M24.5 12A9 9 0 1 0 24.5 24" fill="none" stroke="#F5B82E" stroke-width="4" stroke-linecap="round" />
+            <path d="M13.5 19c1.6-2.4 3.2-2.4 4.8 0s3.2 2.4 4.8 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
           </svg>
-          <span class="d-none d-lg-block">ChumaFlow</span>
+          <span class="cf-brand-name">ChumaFlow</span>
         </a>
-        <i class="bi bi-list toggle-sidebar-btn me-2"></i>
       </div>
 
-      <!-- Search Bar -->
-      <div class="search-bar flex-grow-1 d-none d-md-block" style="max-width: 440px">
-        <form class="search-form d-flex align-items-center" method="POST" action="#" role="search">
-          <input
-            type="search"
-            name="query"
-            placeholder="Search products, customers, sales…"
-            title="Enter search keyword"
-            autocomplete="off"
-          />
-        </form>
+      <!-- Desktop Search Pill -->
+      <div class="cf-global-search d-none d-md-block">
+        <i class="bi bi-search"></i>
+        <input
+          type="search"
+          id="globalSearchInput"
+          placeholder="Search products, customers, receipts…"
+          autocomplete="off"
+        />
       </div>
 
-      <!-- Navigation Menu -->
-      <nav class="header-nav ms-auto">
-        <ul class="d-flex align-items-center">
-          <!-- Theme Toggle -->
-          <li class="nav-item pe-2">
-            <a class="nav-link nav-icon theme-toggle" href="#" id="themeToggle" title="Toggle dark / light mode">
-              <i class="bi bi-moon-stars-fill theme-icon-dark"></i>
-              <i class="bi bi-sun-fill theme-icon-light"></i>
-            </a>
-          </li>
+      <!-- Right Utility Actions -->
+      <div class="cf-header-actions">
+        <button class="cf-icon-btn d-md-none" id="mobileSearchToggle" aria-label="Search">
+          <i class="bi bi-search"></i>
+        </button>
 
-          <!-- Search Toggle (Mobile) -->
-          <li class="nav-item d-block d-lg-none pe-2">
-            <a class="nav-link nav-icon search-bar-toggle" href="#" aria-label="Search">
-              <i class="bi bi-search"></i>
-            </a>
-          </li>
+        <button class="cf-icon-btn" id="themeToggle" title="Switch Light / Dark Mode" aria-label="Toggle color theme">
+          <i class="bi bi-moon-stars-fill" id="themeIcon"></i>
+        </button>
 
-          <!-- Notifications -->
-          <li class="nav-item dropdown pe-2">
-            <a class="nav-link nav-icon" href="#" data-bs-toggle="dropdown" aria-label="Notifications">
-              <i class="bi bi-bell"></i>
-              <span class="badge bg-primary badge-number">0</span>
+        <div class="dropdown">
+          <button class="cf-icon-btn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications">
+            <i class="bi bi-bell"></i>
+            <span class="cf-notif-dot"></span>
+          </button>
+          <div class="dropdown-menu dropdown-menu-end p-2 shadow-sm" style="min-width: 260px; border-radius: 14px;">
+            <div class="px-2 py-1 small fw-bold">Notifications</div>
+            <hr class="my-1" />
+            <a href="{% url 'inventory_list' %}" class="dropdown-item rounded-3 py-2 small">
+              Check low-stock items
             </a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow notifications">
-              <li class="dropdown-header">
-                You have 0 new notifications
-                <a href="#"><span class="badge rounded-pill bg-primary p-2 ms-2">View all</span></a>
-              </li>
-              <li><hr class="dropdown-divider" /></li>
-              <li class="dropdown-footer"><a href="#">Show all notifications</a></li>
-            </ul>
-          </li>
+            <a href="{% url 'report_customer_debt' %}" class="dropdown-item rounded-3 py-2 small">
+              Review customer balances
+            </a>
+          </div>
+        </div>
 
-          <!-- Messages -->
-          <li class="nav-item dropdown pe-2">
-            <a class="nav-link nav-icon" href="#" data-bs-toggle="dropdown" aria-label="Messages">
-              <i class="bi bi-chat-left-text"></i>
-              <span class="badge bg-success badge-number">0</span>
-            </a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow messages">
-              <li class="dropdown-header">
-                You have 0 new messages
-                <a href="#"><span class="badge rounded-pill bg-primary p-2 ms-2">View all</span></a>
-              </li>
-              <li><hr class="dropdown-divider" /></li>
-              <li class="dropdown-footer"><a href="#">Show all messages</a></li>
-            </ul>
-          </li>
-
-          <!-- User Profile -->
-          <li class="nav-item dropdown pe-3">
-            <a class="nav-link nav-profile d-flex align-items-center pe-0" href="{% url 'profile' %}" data-bs-toggle="dropdown">
-              <img
-                src="{% if user.profile.profile_photo %}{{ user.profile.profile_photo.url }}{% else %}{% static 'img/profile-img.jpg' %}{% endif %}"
-                alt="Profile"
-                class="rounded-circle"
-                onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?background=12A5A0&color=fff&name={{ user.profile.display_name|default:user.username|urlencode }}';"
-              />
-              <span class="d-none d-md-block dropdown-toggle ps-2">{{ user.profile.display_name|default:user.username }}</span>
-            </a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow profile">
-              <li class="dropdown-header">
-                <h6>{{ user.profile.display_name|default:user.username }}</h6>
-                <span>{% if request.membership %}{{ request.membership.role.name }}{% endif %}</span>
-              </li>
-              <li><hr class="dropdown-divider" /></li>
-              <li>
-                <a class="dropdown-item d-flex align-items-center" href="{% url 'profile' %}">
-                  <i class="bi bi-person"></i><span>My Profile</span>
-                </a>
-              </li>
-              <li>
-                <a class="dropdown-item d-flex align-items-center" href="{% url 'settings' %}">
-                  <i class="bi bi-gear"></i><span>Settings</span>
-                </a>
-              </li>
-              <li><hr class="dropdown-divider" /></li>
-              <li>
-                <a class="dropdown-item d-flex align-items-center" href="#">
-                  <i class="bi bi-question-circle"></i><span>Need Help?</span>
-                </a>
-              </li>
-              
-              {% comment %}
-                ---- Show welcome guide ----
-                Resets both tour_seen and getting_started_dismissed
-                back to False, so the welcome modal AND the dashboard
-                checklist come back for this user. The header dropdown
-                is where users naturally look for "show me the thing
-                again" — which is why this lives here and not in
-                Settings. See core.views.GetStartedActionView.
-              {% endcomment %}
-              <li>
-                <form method="post" action="{% url 'get_started_action' 'restart' %}">
-                  {% csrf_token %}
-                  <button type="submit" class="dropdown-item d-flex align-items-center">
-                    <i class="bi bi-stars"></i><span>Show welcome guide</span>
-                  </button>
-                </form>
-              </li>
-              
-              <li><hr class="dropdown-divider" /></li>
-              <li>
-                <form method="post" action="{% url 'logout' %}" style="display: inline">
-                  {% csrf_token %}
-                  <button type="submit" class="dropdown-item d-flex align-items-center">
-                    <i class="bi bi-box-arrow-right"></i><span>Sign Out</span>
-                  </button>
-                </form>
-              </li>
-            </ul>
-          </li>
-        </ul>
-      </nav>
+        <div class="dropdown">
+          <button class="cf-profile-pill" data-bs-toggle="dropdown" aria-expanded="false">
+            <span class="cf-avatar">
+              {% if user.profile.profile_photo %}
+                <img src="{{ user.profile.profile_photo.url }}" alt="Profile" />
+              {% else %}
+                {{ user.profile.display_name|default:user.username|slice:":2"|upper }}
+              {% endif %}
+            </span>
+            <div class="d-none d-sm-block text-start lh-1">
+              <div class="fw-bold" style="font-size: 0.82rem;">{{ user.profile.display_name|default:user.username }}</div>
+              <small style="font-size: 0.7rem; color: var(--text-muted);">
+                {% if request.membership %}{{ request.membership.role.name }}{% else %}Member{% endif %}
+              </small>
+            </div>
+            <i class="bi bi-chevron-down small ms-1 d-none d-sm-inline" style="color: var(--text-muted);"></i>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end p-2 shadow-sm" style="min-width: 210px; border-radius: 14px;">
+            <li><a class="dropdown-item rounded-3 small py-2" href="{% url 'profile' %}"><i class="bi bi-person me-2"></i>My Profile</a></li>
+            <li><a class="dropdown-item rounded-3 small py-2" href="{% url 'settings' %}"><i class="bi bi-gear me-2"></i>Business Settings</a></li>
+            <li>
+              <form method="post" action="{% url 'get_started_action' 'restart' %}">
+                {% csrf_token %}
+                <button type="submit" class="dropdown-item rounded-3 small py-2"><i class="bi bi-stars me-2"></i>Show setup guide</button>
+              </form>
+            </li>
+            <li><hr class="dropdown-divider" /></li>
+            <li>
+              <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+                <button type="submit" class="dropdown-item rounded-3 small py-2 text-danger"><i class="bi bi-box-arrow-right me-2"></i>Sign Out</button>
+              </form>
+            </li>
+          </ul>
+        </div>
+      </div>
     </header>
-    <!-- END HEADER -->
 
-    <!-- ========================= SIDEBAR ========================= -->
-    <aside id="sidebar" class="sidebar">
-      <ul class="sidebar-nav" id="sidebar-nav">
-        <li class="nav-item">
-          <a class="nav-link" href="{% url 'home' %}">
-            <i class="bi bi-grid"></i><span>Dashboard</span>
-          </a>
-        </li>
+    <!-- Mobile Search Drawer -->
+    <div class="cf-mobile-search-bar d-md-none" id="mobileSearchDrawer">
+      <div class="cf-mobile-search-inner">
+        <i class="bi bi-search"></i>
+        <input type="search" id="mobileSearchInput" placeholder="Search customer, item, or receipt…" autocomplete="off" />
+        <button class="btn-cf-outline btn-cf-sm" type="button" id="closeMobileSearchBtn">Done</button>
+      </div>
+    </div>
 
-        <li class="nav-item">
-          <a class="nav-link collapsed" data-bs-target="#components-nav" data-bs-toggle="collapse" href="#">
-            <i class="bi bi-menu-button-wide"></i><span>Modules</span>
-            <i class="bi bi-chevron-down ms-auto"></i>
-          </a>
-          <ul id="components-nav" class="nav-content collapse" data-bs-parent="#sidebar-nav">
-            <li><a href="{% url 'sale_list' %}"><i class="bi bi-circle"></i><span>Sales</span></a></li>
-            <li><a href="{% url 'inventory_list' %}"><i class="bi bi-circle"></i><span>Inventory</span></a></li>
-            <li><a href="{% url 'expense_list' %}"><i class="bi bi-circle"></i><span>Expenses</span></a></li>
-            <li><a href="{% url 'customer_list' %}"><i class="bi bi-circle"></i><span>Customers</span></a></li>
-            <li><a href="{% url 'supplier_list' %}"><i class="bi bi-circle"></i><span>Suppliers</span></a></li>
-          </ul>
-        </li>
-
-        <li class="nav-item">
-          <a class="nav-link collapsed" data-bs-target="#forms-nav" data-bs-toggle="collapse" href="#">
-            <i class="bi bi-journal-text"></i><span>Reports</span>
-            <i class="bi bi-chevron-down ms-auto"></i>
-          </a>
-          <ul id="forms-nav" class="nav-content collapse" data-bs-parent="#sidebar-nav">
-            <li><a href="{% url 'reports_home' %}"><i class="bi bi-circle"></i><span>All Reports</span></a></li>
-            <li><a href="{% url 'profit_loss' %}"><i class="bi bi-circle"></i><span>Profit &amp; Loss</span></a></li>
-            <li><a href="{% url 'sales_report' %}"><i class="bi bi-circle"></i><span>Sales Report</span></a></li>
-            <li><a href="{% url 'expense_trends' %}"><i class="bi bi-circle"></i><span>Expense Trends</span></a></li>
-            <li><a href="{% url 'report_business' %}"><i class="bi bi-circle"></i><span>Business Overview</span></a></li>
-            <li><a href="{% url 'report_inventory_stock' %}"><i class="bi bi-circle"></i><span>Inventory Stock</span></a></li>
-            <li><a href="{% url 'report_customer_debt' %}"><i class="bi bi-circle"></i><span>Customer Debt</span></a></li>
-          </ul>
-        </li>
-
-        <li class="nav-heading">System</li>
-        <li class="nav-item">
-          <a class="nav-link collapsed" href="{% url 'team_list' %}">
-            <i class="bi bi-person"></i><span>Team</span>
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link collapsed" href="{% url 'change_password' %}">
-            <i class="bi bi-key"></i><span>Security</span>
+    <!-- Sidebar -->
+    <aside class="cf-sidebar" id="sidebar" aria-label="Primary Sidebar">
+      <div class="cf-nav-section-label">Overview</div>
+      <ul class="cf-nav-list">
+        <li>
+          <a href="{% url 'home' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'home' %}active{% endif %}">
+            <i class="bi bi-grid-1x2-fill"></i>
+            <span>Dashboard</span>
           </a>
         </li>
       </ul>
+
+      <div class="cf-nav-section-label">Daily Operations</div>
+      <ul class="cf-nav-list">
+        <li>
+          <a href="{% url 'sale_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'sale_list' or request.resolver_match.url_name == 'record_sale' %}active{% endif %}">
+            <i class="bi bi-cart-check"></i>
+            <span>Sales</span>
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'inventory_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'inventory_list' or request.resolver_match.url_name == 'receive_stock' %}active{% endif %}">
+            <i class="bi bi-box-seam"></i>
+            <span>Inventory</span>
+            {% if low_stock_products %}<span class="cf-nav-badge warning">{{ low_stock_products|length }} low</span>{% endif %}
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'expense_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'expense_list' %}active{% endif %}">
+            <i class="bi bi-receipt"></i>
+            <span>Expenses</span>
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'customer_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'customer_list' %}active{% endif %}">
+            <i class="bi bi-people"></i>
+            <span>Customers</span>
+            {% if overdue_customers %}<span class="cf-nav-badge">{{ overdue_customers|length }} debt</span>{% endif %}
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'supplier_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'supplier_list' %}active{% endif %}">
+            <i class="bi bi-truck"></i>
+            <span>Suppliers</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="cf-nav-section-label">Insights</div>
+      <ul class="cf-nav-list">
+        <li>
+          <a href="#reportsSubmenu" class="cf-nav-link" data-bs-toggle="collapse" aria-expanded="true">
+            <i class="bi bi-bar-chart-line"></i>
+            <span>Reports</span>
+            <i class="bi bi-chevron-down ms-auto small"></i>
+          </a>
+          <ul class="cf-subnav collapse show" id="reportsSubmenu">
+            <li><a href="{% url 'profit_loss' %}">Profit & Loss</a></li>
+            <li><a href="{% url 'sales_report' %}">Sales Summary</a></li>
+            <li><a href="{% url 'report_customer_debt' %}">Customer Debt</a></li>
+          </ul>
+        </li>
+      </ul>
+
+      <div class="cf-nav-section-label">System</div>
+      <ul class="cf-nav-list">
+        <li>
+          <a href="{% url 'team_list' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'team_list' %}active{% endif %}">
+            <i class="bi bi-person-badge"></i>
+            <span>Team</span>
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'change_password' %}" class="cf-nav-link {% if request.resolver_match.url_name == 'change_password' %}active{% endif %}">
+            <i class="bi bi-shield-lock"></i>
+            <span>Security</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="cf-sidebar-footer">
+        <div class="cf-store-pill">
+          <div class="d-flex align-items-center justify-content-between mb-1">
+            <span class="fw-bold small" style="color: var(--text-heading);">
+              {{ request.org.name|default:"Active Shop" }}
+            </span>
+            <span class="badge rounded-pill" style="background: #DCFCE7; color: #15803D; font-size: 0.68rem;">Active</span>
+          </div>
+          <div class="small" style="color: var(--text-muted); font-size: 0.76rem;">
+            Currency: <strong>MWK (MK)</strong>
+          </div>
+        </div>
+      </div>
     </aside>
-    <!-- END SIDEBAR -->
 
-    <!-- ========================= MAIN ========================= -->
-    <main id="main" class="main">
-      <div class="pagetitle">
-        <h1>{% block page_title %}Dashboard{% endblock %}</h1>
-        <nav>
-          <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
-            {% block breadcrumb %}{% endblock %}
-          </ol>
-        </nav>
+    <!-- Mobile Bottom Bar (< 768px) -->
+    <nav class="cf-bottom-nav d-md-none" aria-label="Mobile Bottom Navigation">
+      <a href="{% url 'home' %}" class="cf-bottom-item {% if request.resolver_match.url_name == 'home' %}active{% endif %}">
+        <i class="bi bi-house-door-fill"></i>
+        <span>Home</span>
+      </a>
+      <a href="{% url 'sale_list' %}" class="cf-bottom-item {% if request.resolver_match.url_name == 'sale_list' %}active{% endif %}">
+        <i class="bi bi-receipt-cutoff"></i>
+        <span>Sales</span>
+      </a>
+      <div class="cf-bottom-fab-wrap">
+        <a href="{% url 'record_sale' %}" class="cf-bottom-fab" aria-label="Record New Sale">
+          <i class="bi bi-plus-lg"></i>
+        </a>
+        <span class="cf-bottom-fab-label">+ Sale</span>
       </div>
+      <a href="{% url 'inventory_list' %}" class="cf-bottom-item {% if request.resolver_match.url_name == 'inventory_list' %}active{% endif %}">
+        <i class="bi bi-box-seam"></i>
+        <span>Stock</span>
+      </a>
+      <button type="button" class="cf-bottom-item" id="bottomMoreBtn">
+        <i class="bi bi-grid"></i>
+        <span>More</span>
+      </button>
+    </nav>
 
-      <section class="section dashboard">
-        {% if messages %}
-          {% for message in messages %}
-            <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-              {{ message }}
-              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-            </div>
-          {% endfor %}
-        {% endif %}
-        {% block content %}{% endblock %}
-      </section>
+    <!-- Main Workspace -->
+    <main class="cf-main" id="main">
+      {% if messages %}
+        {% for message in messages %}
+          <div class="alert alert-{{ message.tags }} alert-dismissible fade show rounded-3" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+          </div>
+        {% endfor %}
+      {% endif %}
+      {% block content %}{% endblock %}
     </main>
-    <!-- END MAIN -->
 
-    <!-- ========================= FOOTER ========================= -->
-    <footer id="footer" class="footer">
-      <div class="copyright">
-        &copy; Copyright <strong><span>ChumaFlow</span></strong>. All Rights Reserved
-      </div>
-      <div class="credits">
-        Made by <a href="http://pritechmw.com/">Pritech ICT Solutions</a>
-      </div>
-    </footer>
-    <!-- END FOOTER -->
-
-    <!-- Back to Top Button -->
-    <a href="#" class="back-to-top d-flex align-items-center justify-content-center">
-      <i class="bi bi-arrow-up-short"></i>
-    </a>
-
-    <!-- ========================= MODALS ========================= -->
-    <!-- 
-      Modals MUST live outside #main. The entrance animations on #main 
-      (e.g., cf-fade-up) apply a CSS `transform`, which breaks `position: fixed` 
-      for child elements, causing Bootstrap modals to render off-screen.
-    -->
-    {% block modals %}{% endblock %}
-
-    <!-- ========================= VENDOR JS (CDN) ========================= -->
-    <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.45.0/dist/apexcharts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/simple-datatables@7.1.0/dist/umd/simple-datatables.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/tinymce@6.8.3/tinymce.min.js"></script>
-
-    <!-- ========== Safe DataTable Initialization ========== -->
     <script>
-      document.addEventListener('DOMContentLoaded', function () {
-        if (window.simpleDatatables && window.simpleDatatables.DataTable) {
-          const original = window.simpleDatatables.DataTable;
-          window.simpleDatatables.DataTable = function(table, options) {
-            try {
-              return new original(table, options);
-            } catch (e) {
-              console.warn('DataTable skipped:', e.message);
-              return null;
-            }
-          };
-          window.simpleDatatables.DataTable.prototype = original.prototype;
+      (function () {
+        const root = document.documentElement;
+        const themeToggle = document.getElementById("themeToggle");
+        const themeIcon = document.getElementById("themeIcon");
+
+        function syncThemeIcon() {
+          const isDark = root.getAttribute("data-theme") === "dark";
+          themeIcon.className = isDark ? "bi bi-sun-fill text-warning" : "bi bi-moon-stars-fill";
         }
-      });
-    </script>
+        syncThemeIcon();
 
-    <!-- Load app.js AFTER the patch -->
-    <script src="{% static 'js/app.js' %}"></script>
+        themeToggle.addEventListener("click", () => {
+          root.classList.add("theme-transition");
+          setTimeout(() => root.classList.remove("theme-transition"), 300);
+          const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          root.setAttribute("data-theme", next);
+          localStorage.setItem("sme-theme", next);
+          syncThemeIcon();
+        });
 
-    <!-- HTMX -->
-    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
-    <script>
-      document.addEventListener('htmx:configRequest', function(event) {
-        event.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';
-      });
-    </script>
+        const sidebarToggle = document.getElementById("sidebarToggle");
+        const sidebarBackdrop = document.getElementById("sidebarBackdrop");
+        const bottomMoreBtn = document.getElementById("bottomMoreBtn");
 
-    <!-- ========== WebSocket ========== -->
-    <script>
-      (function() {
-        let socket = null;
-        let retries = 0;
-        const MAX_RETRIES = 3;
-
-        function connect() {
-          const wsScheme = window.location.protocol === "https:" ? "wss" : "ws";
-          const wsPath = `${wsScheme}://${window.location.host}/ws/notifications/`;
-          socket = new WebSocket(wsPath);
-
-          socket.onopen = function() {
-            console.log("Notification WebSocket connected.");
-            retries = 0;
-          };
-
-          socket.onmessage = function(e) {
-            const data = JSON.parse(e.data);
-            if (data.type === "unread_count") {
-              const badge = document.querySelector(".header-nav .badge-number");
-              if (badge) badge.innerText = data.count;
-            } else if (data.type === "send_notification") {
-              const toastHTML = `
-                <div class="toast align-items-center text-white bg-${data.notification_type} border-0" role="alert" aria-live="assertive" aria-atomic="true">
-                  <div class="d-flex">
-                    <div class="toast-body">
-                      <strong>${data.title}</strong><br>${data.message}
-                      ${data.action_url ? `<a href="${data.action_url}" class="text-white fw-bold">View</a>` : ""}
-                    </div>
-                    <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close" onclick="dismissNotif(${data.notification_id})"></button>
-                  </div>
-                </div>
-              `;
-              const toastContainer = document.getElementById("toast-container") || (() => {
-                const container = document.createElement("div");
-                container.id = "toast-container";
-                container.className = "toast-container position-fixed top-0 end-0 p-3";
-                document.body.appendChild(container);
-                return container;
-              })();
-              const toastEl = document.createElement("div");
-              toastEl.innerHTML = toastHTML;
-              toastContainer.appendChild(toastEl.firstElementChild);
-              const toast = new bootstrap.Toast(toastContainer.lastElementChild);
-              toast.show();
-
-              const badge = document.querySelector(".header-nav .badge-number");
-              if (badge) badge.innerText = parseInt(badge.innerText) + 1;
-            }
-          };
-
-          socket.onclose = function(e) {
-            console.warn("WebSocket closed. Code:", e.code, "Reason:", e.reason);
-            if ((e.code === 1006 || e.code === 1001) && retries < MAX_RETRIES) {
-              retries++;
-              setTimeout(connect, retries * 2000);
-            } else {
-              console.error("WebSocket not reconnecting. Reason:", e.reason);
-            }
-          };
+        function closeMobileDrawer() {
+          document.body.classList.remove("sidebar-open");
         }
 
-        connect();
-
-        window.dismissNotif = function(notifId) {
-          if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ action: "mark_read", notification_id: notifId }));
+        sidebarToggle.addEventListener("click", () => {
+          if (window.innerWidth < 992) {
+            document.body.classList.toggle("sidebar-open");
+          } else {
+            document.body.classList.toggle("sidebar-collapsed");
           }
-        };
+        });
+
+        if (bottomMoreBtn) {
+          bottomMoreBtn.addEventListener("click", () => {
+            document.body.classList.add("sidebar-open");
+          });
+        }
+        sidebarBackdrop.addEventListener("click", closeMobileDrawer);
+
+        const mobileSearchToggle = document.getElementById("mobileSearchToggle");
+        const mobileSearchDrawer = document.getElementById("mobileSearchDrawer");
+        const mobileSearchInput = document.getElementById("mobileSearchInput");
+        const closeMobileSearchBtn = document.getElementById("closeMobileSearchBtn");
+
+        if (mobileSearchToggle && mobileSearchDrawer) {
+          mobileSearchToggle.addEventListener("click", () => {
+            const open = mobileSearchDrawer.classList.toggle("is-open");
+            if (open && mobileSearchInput) setTimeout(() => mobileSearchInput.focus(), 100);
+          });
+        }
+        if (closeMobileSearchBtn && mobileSearchDrawer) {
+          closeMobileSearchBtn.addEventListener("click", () => {
+            mobileSearchDrawer.classList.remove("is-open");
+          });
+        }
       })();
     </script>
-
-    <!-- ========================= BARCODE SCANNING LIBRARY ========================= -->
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    {% block extra_js %}{% endblock %}
   </body>
 </html>

@@ -1,0 +1,75 @@
+{% extends "base/base.html" %}
+{% load money %}
+{% block title %}Void Expense — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Void Expense</h1>
+      <span class="cf-pill credit">Audit Action</span>
+    </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Voiding keeps this record for audit history and removes it from financial totals.
+    </p>
+  </div>
+
+  <a href="{% url 'expense_list' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Expenses</span>
+  </a>
+</div>
+
+<div class="cf-card p-3 p-md-4" style="max-width: 640px;">
+  <div class="p-3 rounded-3 mb-4 border" style="background: var(--bg-surface-hover); border-color: var(--border-color) !important;">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+      <div>
+        <div class="fw-bold" style="color: var(--text-heading);">{{ object.description|default:"Expense Entry" }}</div>
+        <div class="small text-muted mt-1">{{ object.date|date:"d M Y" }} • {{ object.category.name|default:"General" }}</div>
+      </div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{% money object.amount %}</div>
+    </div>
+  </div>
+
+  <form method="post" id="voidExpenseForm" class="d-flex flex-column gap-3">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      <div class="alert alert-danger rounded-3 mb-0">{{ form.non_field_errors }}</div>
+    {% endif %}
+
+    {% for field in form %}
+      <div>
+        <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">
+          {{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}
+        </label>
+        {{ field }}
+        {% if field.help_text %}
+          <div class="form-text small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+        {% endif %}
+        {% for err in field.errors %}
+          <div class="text-danger small mt-1">{{ err }}</div>
+        {% endfor %}
+      </div>
+    {% endfor %}
+
+    <div class="d-flex flex-wrap gap-2 pt-2">
+      <button type="submit" class="btn btn-danger fw-bold" style="min-height: 44px; border-radius: 10px; padding: 0 20px;">
+        <i class="bi bi-slash-circle me-1"></i>
+        <span>Confirm Void Expense</span>
+      </button>
+      <a href="{% url 'expense_list' %}" class="btn-cf-outline">Keep Expense</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById("voidExpenseForm");
+    if (!form) return;
+    form.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    form.querySelectorAll("input:not([type='hidden']), textarea").forEach((el) => el.classList.add("form-control"));
+  })();
+</script>
+{% endblock %}

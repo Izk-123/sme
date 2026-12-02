@@ -1,414 +1,428 @@
 {% extends "base/base.html" %}
-{% block page_title %}Dashboard{% endblock %}
+{% load money %}
+{% block title %}Dashboard — ChumaFlow{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* =====================================================================
+   * Stock Health Progress Bars (Healthy / Medium / Low)
+   * ===================================================================== */
+  .cf-stock-bar-bg {
+    height: 8px;
+    background: var(--bg-surface-alt);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .cf-stock-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.35s ease;
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--cf-flow-teal),
+      var(--cf-flow-teal) 6px,
+      #18BDB7 6px,
+      #18BDB7 12px
+    );
+  }
+
+  .cf-stock-bar-fill.medium {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--cf-gold-dark),
+      var(--cf-gold-dark) 6px,
+      var(--cf-gold) 6px,
+      var(--cf-gold) 12px
+    );
+  }
+
+  .cf-stock-bar-fill.low {
+    background: repeating-linear-gradient(
+      -45deg,
+      #E5484D,
+      #E5484D 6px,
+      #F2686D 6px,
+      #F2686D 12px
+    );
+  }
+</style>
+{% endblock %}
 
 {% block content %}
+<!-- Top Header & Primary Record Sale CTA -->
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 mb-md-4">
+  <div>
+    <h1 class="h4 h3-md fw-bold mb-0">Dashboard</h1>
+    <div class="small" style="color: var(--text-muted);">
+      {% now "l, j M" %} • {{ request.org.name|default:"Active Shop" }}
+    </div>
+  </div>
 
-{% comment %}
-  First-login guidance. The checklist renders above the fold so a
-  new owner's very first dashboard view starts with the actionable
-  checklist rather than a wall of zeroed KPI cards.
-{% endcomment %}
-{% if checklist %}{% include "core/_getting_started.html" %}{% endif %}
+  <div class="d-flex align-items-center gap-2">
+    <a href="{% url 'record_sale' %}" class="btn-cf-primary d-none d-md-inline-flex">
+      <i class="bi bi-plus-circle-fill"></i>
+      <span>Record Sale</span>
+    </a>
+  </div>
+</div>
 
+<!-- Compact Collapsible Onboarding Strip (Owner Only) -->
+{% if checklist %}
+  <div class="cf-onboarding-card mb-3 mb-md-4" id="onboardingCard">
+    <div class="d-flex align-items-center justify-content-between gap-2">
+      <div class="d-flex align-items-center gap-2 flex-grow-1 min-w-0">
+        <span class="cf-pill neutral tabular-nums">{{ checklist.done }}/{{ checklist.total }} setup steps</span>
+        <div class="cf-progress-track flex-grow-1" style="max-width: 140px;">
+          <div class="cf-progress-fill" style="width: {{ checklist.percent }}%;"></div>
+        </div>
+        {% if checklist.next_step %}
+          <span class="small text-truncate d-none d-sm-inline" style="color: var(--text-muted);">
+            Next: <strong>{{ checklist.next_step.title }}</strong>
+          </span>
+        {% endif %}
+      </div>
+
+      <div class="d-flex align-items-center gap-1 flex-shrink-0">
+        {% if checklist.next_step %}
+          <a href="{{ checklist.next_step.url }}" class="btn-cf-primary btn-cf-sm">Do this now</a>
+        {% endif %}
+        <button
+          class="btn-cf-outline btn-cf-sm px-2"
+          type="button"
+          data-bs-toggle="collapse"
+          data-bs-target="#onboardingStepsCollapse"
+          aria-expanded="false"
+          aria-label="Expand setup checklist"
+        >
+          <i class="bi bi-chevron-down"></i>
+        </button>
+        <form method="post" action="{% url 'get_started_action' 'dismiss' %}" class="m-0 d-none d-md-inline">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-link text-muted text-decoration-none px-1">Hide</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="collapse mt-3 pt-2 border-top" id="onboardingStepsCollapse" style="border-color: var(--border-subtle) !important;">
+      <div class="row g-2">
+        {% for step in checklist.steps %}
+          <div class="col-md-6">
+            <div class="p-2 rounded-3 border d-flex align-items-center justify-content-between gap-2" style="border-color: var(--border-subtle) !important;">
+              <div class="d-flex align-items-center gap-2">
+                {% if step.done %}
+                  <i class="bi bi-check-circle-fill text-success fs-5"></i>
+                  <span class="small text-decoration-line-through text-muted">{{ step.title }}</span>
+                {% else %}
+                  <i class="bi bi-circle text-muted fs-5"></i>
+                  <span class="small fw-semibold">{{ step.title }}</span>
+                {% endif %}
+              </div>
+              {% if not step.done %}
+                <a href="{{ step.url }}" class="btn-cf-outline btn-cf-sm">Open</a>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+<!-- Missing Cost Price Notice -->
 {% if products_missing_cost %}
-  <div class="alert alert-warning d-flex align-items-start gap-2 mb-3">
+  <div class="alert alert-warning d-flex align-items-start gap-2 mb-3 rounded-3">
     <i class="bi bi-exclamation-triangle-fill fs-5"></i>
     <div>
       <strong>Add costs to see your real profit.</strong>
-      You have {{ products_missing_cost }} product{{ products_missing_cost|pluralize }}
-      without a cost price. Gross Profit will be inaccurate until these are filled in.
+      {{ products_missing_cost }} product{{ products_missing_cost|pluralize }} still lack a cost price.
       <a href="{% url 'inventory_list' %}" class="fw-bold">Fix now</a>
     </div>
   </div>
 {% endif %}
 
-<div class="row">
-
-  <!-- Left side columns -->
-  <div class="col-lg-8">
-    <div class="row g-3">
-
-      <!-- Sales Card -->
-      <div class="col-xxl-4 col-md-6">
-        <div class="card info-card sales-card h-100">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter sales"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body">
-            <h5 class="card-title">Sales <span>| Today</span></h5>
-            <div class="d-flex align-items-center">
-              <div class="card-icon rounded-circle d-flex align-items-center justify-content-center">
-                <i class="bi bi-cart"></i>
-              </div>
-              <div class="ps-3">
-                <h6>MK{{ today_sales|floatformat:0 }}</h6>
-                {% if sales_change >= 0 %}
-                  <span class="text-success small pt-1 fw-bold">{{ sales_change|floatformat:1 }}%</span>
-                  <span class="text-muted small pt-2 ps-1">increase</span>
-                {% else %}
-                  <span class="text-danger small pt-1 fw-bold">{{ sales_change|floatformat:1 }}%</span>
-                  <span class="text-muted small pt-2 ps-1">decrease</span>
-                {% endif %}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div><!-- End Sales Card -->
-
-      <!-- Revenue Card (Gross Profit) -->
-      <div class="col-xxl-4 col-md-6">
-        <div class="card info-card revenue-card h-100">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter profit"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body">
-            <h5 class="card-title">Gross Profit <span>| Today</span></h5>
-            <div class="d-flex align-items-center">
-              <div class="card-icon rounded-circle d-flex align-items-center justify-content-center">
-                <i class="bi bi-currency-dollar"></i>
-              </div>
-              <div class="ps-3">
-                <h6>MK{{ gross_profit|floatformat:0 }}</h6>
-                <span class="{% if gross_profit >= 0 %}text-success{% else %}text-danger{% endif %} small pt-1 fw-bold">
-                  {% if gross_profit >= 0 %}+{% else %}{% endif %}{{ gross_profit|floatformat:0 }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div><!-- End Revenue Card -->
-
-      <!-- Customers Card -->
-      <div class="col-xxl-4 col-xl-12">
-        <div class="card info-card customers-card h-100">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter customers"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body">
-            <h5 class="card-title">Customers <span>| Total</span></h5>
-            <div class="d-flex align-items-center">
-              <div class="card-icon rounded-circle d-flex align-items-center justify-content-center">
-                <i class="bi bi-people"></i>
-              </div>
-              <div class="ps-3">
-                <h6>{{ customer_count }}</h6>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div><!-- End Customers Card -->
-
-      <!-- Reports -->
-      <div class="col-12">
-        <div class="card">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter reports"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body">
-            <h5 class="card-title">Reports <span>| Sales Trend (Last 7 Days)</span></h5>
-            <div id="reportsChart"></div>
-
-            <script>
-              document.addEventListener("DOMContentLoaded", () => {
-                const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-                const axisColor = isDark ? '#8CB0AE' : '#7C9B99';
-                const gridColor = isDark ? 'rgba(18, 165, 160, 0.14)' : 'rgba(18, 165, 160, 0.12)';
-
-                new ApexCharts(document.querySelector("#reportsChart"), {
-                  series: [{
-                    name: 'Sales',
-                    data: {{ sales_trend|safe }}
-                  }],
-                  chart: {
-                    height: 350,
-                    type: 'area',
-                    toolbar: { show: false },
-                    foreColor: axisColor,
-                    fontFamily: 'Open Sans, sans-serif'
-                  },
-                  markers: { size: 4, strokeWidth: 0, hover: { size: 6 } },
-                  colors: ['#12A5A0'],
-                  fill: {
-                    type: "gradient",
-                    gradient: {
-                      shadeIntensity: 1,
-                      opacityFrom: 0.35,
-                      opacityTo: 0.02,
-                      stops: [0, 90, 100],
-                      colorStops: [
-                        { offset: 0,   color: '#12A5A0', opacity: 0.35 },
-                        { offset: 100, color: '#12A5A0', opacity: 0 }
-                      ]
-                    }
-                  },
-                  dataLabels: { enabled: false },
-                  stroke: { curve: 'smooth', width: 2.5, colors: ['#12A5A0'] },
-                  grid: { borderColor: gridColor, strokeDashArray: 3, padding: { left: 8, right: 8 } },
-                  xaxis: {
-                    categories: ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7'],
-                    axisBorder: { color: gridColor },
-                    axisTicks: { color: gridColor }
-                  },
-                  yaxis: { labels: { formatter: (v) => 'MK' + v.toLocaleString() } },
-                  tooltip: {
-                    x: { format: 'dd/MM/yy' },
-                    y: { formatter: (v) => 'MK' + v.toLocaleString() }
-                  }
-                }).render();
-              });
-            </script>
-          </div>
-        </div>
-      </div><!-- End Reports -->
-
-      <!-- Recent Sales -->
-      <div class="col-12">
-        <div class="card recent-sales overflow-auto">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter recent sales"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body">
-            <h5 class="card-title">Recent Sales <span>| Today</span></h5>
-            <table class="table table-borderless datatable table-stack">
-              <thead>
-                <tr>
-                  <th scope="col">#</th>
-                  <th scope="col">Customer</th>
-                  <th scope="col">Product</th>
-                  <th scope="col">Price</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for sale in recent_sales %}
-                <tr>
-                  <th scope="row"><a href="#" class="cf-link-slide">#{{ sale.pk }}</a></th>
-                  <td>{{ sale.customer.name|default:"Walk-in" }}</td>
-                  <td>
-                    {% with first_item=sale.items.first %}
-                      {{ first_item.product.name|default:"Multiple items" }}
-                    {% endwith %}
-                  </td>
-                  <td>MK{{ sale.total|floatformat:0 }}</td>
-                  <td>
-                    {% if sale.payment_method == 'credit' %}
-                      <span class="badge bg-warning text-dark">Pending</span>
-                    {% else %}
-                      <span class="badge bg-success">Approved</span>
-                    {% endif %}
-                  </td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="5" class="text-center text-muted py-4">No sales recorded today yet.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div><!-- End Recent Sales -->
-
-      <!-- Top Selling -->
-      <div class="col-12">
-        <div class="card top-selling overflow-auto">
-          <div class="filter">
-            <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter top products"><i class="bi bi-three-dots"></i></a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-              <li class="dropdown-header text-start"><h6>Filter</h6></li>
-              <li><a class="dropdown-item" href="#">Today</a></li>
-              <li><a class="dropdown-item" href="#">This Month</a></li>
-              <li><a class="dropdown-item" href="#">This Year</a></li>
-            </ul>
-          </div>
-          <div class="card-body pb-0">
-            <h5 class="card-title">Top Products <span>| Today</span></h5>
-            <table class="table table-borderless table-stack">
-              <thead>
-                <tr>
-                  <th scope="col">Product</th>
-                  <th scope="col">Sold</th>
-                  <th scope="col">Revenue</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for product in top_products %}
-                <tr>
-                  <td><a href="#" class="text-primary fw-bold cf-link-slide">{{ product.product__name }}</a></td>
-                  <td class="fw-bold">{{ product.total_quantity }}</td>
-                  <td>MK{{ product.total_revenue|floatformat:0 }}</td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="3" class="text-center text-muted py-4">No sales data yet.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div><!-- End Top Selling -->
-
+<!-- Top KPI Cards -->
+<div class="row g-2 g-md-3 mb-3 mb-md-4">
+  <div class="col-6 {% if show_financials %}col-xl-3{% else %}col-xl-6{% endif %}">
+    <div class="cf-card cf-card-hover cf-kpi-card">
+      <div class="d-flex align-items-center justify-content-between gap-1">
+        <span class="cf-kpi-label">Sales</span>
+        <div class="cf-kpi-icon teal"><i class="bi bi-cart3"></i></div>
+      </div>
+      <div class="cf-kpi-value tabular-nums">{% money today_sales|default:0 %}</div>
+      <div class="d-flex align-items-center justify-content-between gap-1">
+        {% if sales_change|default:0 >= 0 %}
+          <span class="cf-pill success"><i class="bi bi-arrow-up-short"></i>+{{ sales_change|default:0|floatformat:1 }}%</span>
+        {% else %}
+          <span class="cf-pill danger"><i class="bi bi-arrow-down-short"></i>{{ sales_change|default:0|floatformat:1 }}%</span>
+        {% endif %}
+        <span class="d-none d-sm-inline small" style="color: var(--text-muted); font-size: 0.75rem;">vs. prior</span>
+      </div>
     </div>
-  </div><!-- End Left side columns -->
+  </div>
 
-  <!-- Right side columns -->
-  <div class="col-lg-4">
-
-    <!-- Needs Attention -->
-    <div class="card">
-      <div class="filter">
-        <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter alerts"><i class="bi bi-three-dots"></i></a>
-        <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-          <li class="dropdown-header text-start"><h6>Filter</h6></li>
-          <li><a class="dropdown-item" href="#">Today</a></li>
-          <li><a class="dropdown-item" href="#">This Month</a></li>
-          <li><a class="dropdown-item" href="#">This Year</a></li>
-        </ul>
-      </div>
-      <div class="card-body">
-        <h5 class="card-title">Needs Attention <span>| Today</span></h5>
-        <div class="activity">
-          {% if low_stock_products %}
-            {% for product in low_stock_products %}
-              <div class="activity-item d-flex">
-                <div class="activite-label">Now</div>
-                <i class="bi bi-circle-fill activity-badge text-danger align-self-start"></i>
-                <div class="activity-content">
-                  Low Stock:
-                  <a href="#" class="fw-bold cf-link-slide">{{ product.name }}</a>
-                  <span class="text-muted small">({{ product.stock_quantity }} left)</span>
-                </div>
-              </div>
-            {% endfor %}
-          {% endif %}
-
-          {% if overdue_customers %}
-            {% for customer in overdue_customers %}
-              <div class="activity-item d-flex">
-                <div class="activite-label">Now</div>
-                <i class="bi bi-circle-fill activity-badge text-warning align-self-start"></i>
-                <div class="activity-content">
-                  Debt:
-                  <a href="#" class="fw-bold cf-link-slide">{{ customer.name }}</a>
-                  <span class="text-muted small">owes MK{{ customer.outstanding_balance|floatformat:0 }}</span>
-                </div>
-              </div>
-            {% endfor %}
-          {% endif %}
-
-          {% if not low_stock_products and not overdue_customers %}
-            <div class="text-muted small py-2">
-              <i class="bi bi-check-circle-fill text-success me-1"></i>
-              All clear, no urgent alerts.
-            </div>
-          {% endif %}
+  {% if show_financials %}
+    <div class="col-6 col-xl-3">
+      <div class="cf-card cf-card-hover cf-kpi-card">
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          <span class="cf-kpi-label">Gross Profit</span>
+          <div class="cf-kpi-icon gold"><i class="bi bi-graph-up-arrow"></i></div>
+        </div>
+        <div class="cf-kpi-value tabular-nums">{% money gross_profit|default:0 %}</div>
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          <span class="cf-pill {% if gross_profit|default:0 >= 0 %}success{% else %}danger{% endif %}">Today</span>
+          <span class="d-none d-sm-inline small" style="color: var(--text-muted); font-size: 0.75rem;">Margin</span>
         </div>
       </div>
-    </div><!-- End Needs Attention -->
+    </div>
 
-    <!-- Quick Stats -->
-    <div class="card">
-      <div class="filter">
-        <a class="icon" href="#" data-bs-toggle="dropdown" aria-label="Filter quick stats"><i class="bi bi-three-dots"></i></a>
-        <ul class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-          <li class="dropdown-header text-start"><h6>Filter</h6></li>
-          <li><a class="dropdown-item" href="#">Today</a></li>
-          <li><a class="dropdown-item" href="#">This Month</a></li>
-          <li><a class="dropdown-item" href="#">This Year</a></li>
-        </ul>
+    <div class="col-6 col-xl-3">
+      <div class="cf-card cf-card-hover cf-kpi-card">
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          <span class="cf-kpi-label">Expenses</span>
+          <div class="cf-kpi-icon coral"><i class="bi bi-wallet2"></i></div>
+        </div>
+        <div class="cf-kpi-value tabular-nums">{% money today_expenses|default:0 %}</div>
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          <span class="cf-pill neutral">Today</span>
+          <span class="d-none d-sm-inline small" style="color: var(--text-muted); font-size: 0.75rem;">Operating</span>
+        </div>
       </div>
-      <div class="card-body pb-0">
-        <h5 class="card-title">Quick Stats <span>| Overview</span></h5>
-        <div id="trafficChart" style="min-height: 400px;" class="echart"></div>
+    </div>
 
-        <script>
-          document.addEventListener("DOMContentLoaded", () => {
-            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-            const labelColor = isDark ? '#EAF4F3' : '#0A2F35';
-            const borderColor = isDark ? '#0A2F35' : '#FFFFFF';
-
-            echarts.init(document.querySelector("#trafficChart")).setOption({
-              color: ['#12A5A0', '#F5B82E', '#11474D'],
-              tooltip: {
-                trigger: 'item',
-                formatter: (p) => `${p.name}<br/><strong>MK ${p.value.toLocaleString()}</strong> (${p.percent}%)`
-              },
-              legend: {
-                top: '5%',
-                left: 'center',
-                textStyle: { color: labelColor, fontSize: 13 }
-              },
-              series: [{
-                name: 'Overview',
-                type: 'pie',
-                radius: ['45%', '70%'],
-                center: ['50%', '58%'],
-                avoidLabelOverlap: false,
-                itemStyle: {
-                  borderColor: borderColor,
-                  borderWidth: 3,
-                  borderRadius: 6
-                },
-                label: { show: false, position: 'center' },
-                emphasis: {
-                  label: {
-                    show: true,
-                    fontSize: 20,
-                    fontWeight: 'bold',
-                    color: labelColor,
-                    formatter: (p) => `${p.percent}%`
-                  },
-                  itemStyle: {
-                    shadowBlur: 16,
-                    shadowColor: 'rgba(18, 165, 160, 0.35)'
-                  }
-                },
-                labelLine: { show: false },
-                data: [
-                  { value: {{ stock_value|floatformat:0 }},   name: 'Inventory Value' },
-                  { value: {{ today_sales|floatformat:0 }},   name: "Today's Sales" },
-                  { value: {{ today_expenses|floatformat:0 }}, name: "Today's Expenses" }
-                ]
-              }]
-            });
-          });
-        </script>
+    <div class="col-6 col-xl-3">
+      <div class="cf-card cf-card-hover cf-kpi-card">
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          <span class="cf-kpi-label">Stock Value</span>
+          <div class="cf-kpi-icon deep"><i class="bi bi-boxes"></i></div>
+        </div>
+        <div class="cf-kpi-value tabular-nums">{% money stock_value|default:0 %}</div>
+        <div class="d-flex align-items-center justify-content-between gap-1">
+          {% if low_stock_products %}
+            <span class="cf-pill warning"><i class="bi bi-exclamation-triangle-fill"></i>{{ low_stock_products|length }} low</span>
+          {% else %}
+            <span class="cf-pill success">Healthy</span>
+          {% endif %}
+          <span class="d-none d-sm-inline small" style="color: var(--text-muted); font-size: 0.75rem;">Inventory</span>
+        </div>
       </div>
-    </div><!-- End Quick Stats -->
-
-  </div><!-- End Right side columns -->
-
+    </div>
+  {% endif %}
 </div>
 
+<!-- Operational Split Grid -->
+<div class="row g-3 g-md-4">
+  <!-- Left / Main Column: 7-Day Sales Trend & Recent Sales -->
+  <div class="col-lg-8 d-flex flex-column gap-3 gap-md-4">
+    <div class="cf-card p-3 p-md-4" id="cashflowCard">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <div>
+          <h2 class="h5 fw-bold mb-0">Cashflow & Profit</h2>
+          <p class="small mb-0" style="color: var(--text-muted);">Sales trend (Last 7 days)</p>
+        </div>
+        <div class="d-flex align-items-center gap-3 small">
+          <span class="d-flex align-items-center gap-1 fw-semibold">
+            <span style="width: 10px; height: 10px; border-radius: 3px; background: var(--cf-flow-teal); display: inline-block;"></span>
+            Sales
+          </span>
+          <span class="d-flex align-items-center gap-1 fw-semibold">
+            <span style="width: 10px; height: 10px; border-radius: 3px; background: var(--cf-gold); display: inline-block;"></span>
+            Expenses
+          </span>
+        </div>
+      </div>
+
+      <div class="cf-chart-wrap" id="cashflowBars"></div>
+
+      <div class="row g-2 pt-3 mt-2 border-top text-center text-sm-start" style="border-color: var(--border-subtle) !important;">
+        <div class="col-4">
+          <div class="small text-muted" style="font-size: 0.72rem;">Today Sales</div>
+          <div class="fw-bold small tabular-nums" style="color: var(--cf-flow-teal);">{% money today_sales|default:0 %}</div>
+        </div>
+        <div class="col-4">
+          <div class="small text-muted" style="font-size: 0.72rem;">Today Expenses</div>
+          <div class="fw-bold small tabular-nums" style="color: var(--cf-gold-dark);">{% money today_expenses|default:0 %}</div>
+        </div>
+        <div class="col-4">
+          <div class="small text-muted" style="font-size: 0.72rem;">Gross Profit</div>
+          <div class="fw-bold small tabular-nums">{% money gross_profit|default:0 %}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Sales -->
+    <div class="cf-card overflow-hidden" id="recentSalesCard">
+      <div class="p-3 p-md-4 pb-2 pb-md-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div>
+          <h2 class="h5 fw-bold mb-0">Recent Sales</h2>
+          <p class="small mb-0" style="color: var(--text-muted);">Latest transactions</p>
+        </div>
+        <a href="{% url 'sale_list' %}" class="btn-cf-outline btn-cf-sm">All sales</a>
+      </div>
+
+      <div class="px-3 pb-3 px-md-0 pb-md-0">
+        <table class="cf-table">
+          <thead>
+            <tr>
+              <th>Receipt</th>
+              <th>Customer</th>
+              <th>Status</th>
+              <th class="text-end">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sale in recent_sales %}
+              <tr>
+                <td><span class="fw-bold tabular-nums" style="color: var(--cf-flow-teal);">#{{ sale.pk }}</span></td>
+                <td>
+                  <div class="fw-semibold">{{ sale.customer.name|default:"Walk-in" }}</div>
+                  <div class="small text-muted" style="font-size: 0.76rem;">{{ sale.created_at|date:"d M, H:i" }}</div>
+                </td>
+                <td>
+                  {% if sale.status == "paid" %}
+                    <span class="cf-pill success">Paid</span>
+                  {% elif sale.status == "partial" %}
+                    <span class="cf-pill warning">Part-paid</span>
+                  {% else %}
+                    <span class="cf-pill danger">Credit</span>
+                  {% endif %}
+                </td>
+                <td class="text-end fw-bold tabular-nums">{% money sale.total %}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4" class="text-center text-muted py-4">No sales recorded yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column: Needs Attention & Dynamic Stock Health -->
+  <div class="col-lg-4 d-flex flex-column gap-3 gap-md-4">
+    <div class="cf-card p-3 p-md-4" id="alertsPanel">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h2 class="h5 fw-bold mb-0 d-flex align-items-center gap-2">
+          <i class="bi bi-exclamation-triangle-fill" style="color: var(--cf-gold);"></i>
+          <span>Needs Attention</span>
+        </h2>
+      </div>
+
+      <div class="d-flex flex-column gap-2">
+        {% if low_stock_products %}
+          <div class="p-3 rounded-3 border" style="background: var(--bg-surface-hover); border-color: var(--border-subtle) !important;">
+            <div class="d-flex justify-content-between align-items-center gap-2">
+              <div>
+                <div class="fw-bold small text-danger">{{ low_stock_products|length }} product{{ low_stock_products|length|pluralize }} low in stock</div>
+                <div class="small text-muted mt-1" style="font-size: 0.78rem;">
+                  {% for p in low_stock_products|slice:":2" %}{{ p.name }} ({{ p.stock_quantity }} left){% if not forloop.last %}, {% endif %}{% endfor %}
+                </div>
+              </div>
+              <a href="{% url 'receive_stock' %}" class="btn-cf-outline btn-cf-sm flex-shrink-0">Restock</a>
+            </div>
+          </div>
+        {% endif %}
+
+        {% if customers_owing %}
+          <div class="p-3 rounded-3 border" style="background: var(--bg-surface-hover); border-color: var(--border-subtle) !important;">
+            <div class="d-flex justify-content-between align-items-center gap-2">
+              <div>
+                <div class="fw-bold small">{{ customers_owing|length }} customer{{ customers_owing|length|pluralize }} with debt</div>
+                <div class="small text-muted mt-1" style="font-size: 0.78rem;">Outstanding balances active</div>
+              </div>
+              <a href="{% url 'customer_list' %}" class="btn-cf-outline btn-cf-sm flex-shrink-0">View</a>
+            </div>
+          </div>
+        {% endif %}
+
+        {% if not low_stock_products and not customers_owing %}
+          <div class="p-3 rounded-3 border small text-muted" style="background: var(--bg-surface-hover); border-color: var(--border-subtle) !important;">
+            <i class="bi bi-check-circle-fill text-success me-1"></i>
+            No urgent stock or debt alerts right now.
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Dynamic Stock Health Card -->
+    <div class="cf-card p-3 p-md-4" id="stockHealthCard">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <div>
+          <h2 class="h5 fw-bold mb-0">Stock Health</h2>
+          <p class="small mb-0" style="color: var(--text-muted);">Lowest & active stock levels</p>
+        </div>
+        <span class="cf-pill neutral tabular-nums">{{ avg_stock_health|default:100 }}% avg</span>
+      </div>
+
+      {% if stock_health %}
+        <div class="d-flex flex-column gap-3">
+          {% for item in stock_health %}
+            <div>
+              <div class="d-flex justify-content-between align-items-center small mb-1 gap-2">
+                <span class="fw-semibold text-truncate" style="color: var(--text-heading);">{{ item.name }}</span>
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                  <span
+                    class="fw-bold tabular-nums {% if item.state == 'low' %}text-danger{% endif %}"
+                    style="{% if item.state == 'healthy' %}color: var(--cf-flow-teal);{% elif item.state == 'medium' %}color: var(--cf-gold-dark);{% endif %}"
+                  >
+                    {{ item.pct }}% ({{ item.qty }} {{ item.unit }})
+                  </span>
+                  {% if item.state == "low" %}
+                    <a
+                      href="{% url 'receive_stock' %}?product={{ item.id }}"
+                      class="btn-cf-outline btn-cf-sm py-0 px-2"
+                      style="min-height: 28px; font-size: 0.74rem;"
+                    >
+                      + Restock
+                    </a>
+                  {% endif %}
+                </div>
+              </div>
+              <div class="cf-stock-bar-bg">
+                <div
+                  class="cf-stock-bar-fill {% if item.state != 'healthy' %}{{ item.state }}{% endif %}"
+                  style="width: {{ item.pct }}%;"
+                ></div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+
+        <div class="mt-3 pt-2 border-top d-flex justify-content-end" style="border-color: var(--border-subtle) !important;">
+          <a href="{% url 'inventory_list' %}" class="small fw-semibold">Manage all stock →</a>
+        </div>
+      {% else %}
+        <div class="small text-muted py-2">
+          No stock items tracked yet. <a href="{% url 'product_add' %}" class="fw-semibold">Add a product</a>.
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
 {% endblock %}
 
-{% block modals %}
-  {% if show_welcome %}{% include "core/_welcome_modal.html" %}{% endif %}
+{% block extra_js %}
+<script>
+  (function () {
+    const rawSeries = {{ sales_trend|default:"[]"|safe }};
+    const days = ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Today"];
+    const values = days.map((_, i) => Number(rawSeries[i] || 0));
+    const maxVal = Math.max(...values, 1);
+    const wrap = document.getElementById("cashflowBars");
+
+    if (wrap) {
+      wrap.innerHTML = values.map((val, idx) => {
+        const pct = Math.max(8, Math.round((val / maxVal) * 100));
+        return `
+          <div class="cf-chart-col">
+            <div class="cf-bar-pair">
+              <div class="cf-bar sales" style="height: ${pct}%" title="MK ${val.toLocaleString()}"></div>
+            </div>
+            <span class="small fw-semibold" style="color: var(--text-muted); font-size: 0.72rem;">${days[idx]}</span>
+          </div>
+        `;
+      }).join("");
+    }
+  })();
+</script>
 {% endblock %}

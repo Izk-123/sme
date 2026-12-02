@@ -1,41 +1,84 @@
 {% extends "base/base.html" %}
-{% block page_title %}Invite Created{% endblock %}
+{% block title %}Invite Created — ChumaFlow{% endblock %}
+
 {% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Invite Link Ready</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Share this one-time link to onboard your team member.
+    </p>
+  </div>
+  <a href="{% url 'team_list' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Team</span>
+  </a>
+</div>
 
 <div class="row justify-content-center">
-  <div class="col-lg-5 col-md-7">
-    <div class="card" style="border-left: 4px solid var(--cf-gold);">
-      <div class="card-body">
-
-        <div class="d-flex align-items-start gap-3 mb-4">
-          <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
-               style="width: 48px; height: 48px; background: var(--cf-gold-soft); color: var(--cf-gold-dark); font-size: 1.3rem;">
-            <i class="bi bi-exclamation-triangle-fill"></i>
-          </div>
-          <div>
-            <h5 class="mb-1 fw-bold" style="color: var(--cf-gold-dark);">Link shown once</h5>
-            <p class="text-muted small mb-0">
-              Copy it now and send it to <strong>{{ invite_name|default:"your employee" }}</strong>.
-              The link is valid for 7 days, but you won't see it again after you leave this page.
-            </p>
-          </div>
+  <div class="col-12 col-md-9 col-lg-6">
+    <div class="cf-card p-3 p-md-4" style="border-left: 4px solid var(--cf-gold);">
+      <div class="d-flex align-items-start gap-3 mb-4">
+        <div class="cf-kpi-icon gold flex-shrink-0">
+          <i class="bi bi-exclamation-triangle-fill"></i>
         </div>
-
-        <label class="form-label fw-semibold">Invite link</label>
-        <div class="input-group mb-4">
-          <input type="text" class="form-control" id="inviteLinkField" value="{{ invite_link }}" readonly>
-          <button class="btn btn-outline-primary" type="button"
-                  onclick="navigator.clipboard.writeText(document.getElementById('inviteLinkField').value)">
-            <i class="bi bi-clipboard me-1"></i> Copy
-          </button>
+        <div>
+          <h2 class="h6 fw-bold mb-1" style="color: var(--cf-gold-dark);">Link shown once</h2>
+          <p class="small mb-0" style="color: var(--text-muted);">
+            Copy it now and send it to <strong style="color: var(--text-heading);">{{ invite_name|default:"your employee" }}</strong>.
+            It stays valid for 7 days, but won't be displayed again after leaving this screen.
+          </p>
         </div>
-
-        <a href="{% url 'team_list' %}" class="btn btn-primary w-100">
-          <i class="bi bi-arrow-left me-1"></i> Back to Team
-        </a>
       </div>
+
+      <label for="inviteLinkField" class="form-label small fw-bold">Invite link</label>
+      <div class="input-group mb-4">
+        <input
+          type="text"
+          class="form-control tabular-nums"
+          id="inviteLinkField"
+          value="{{ invite_link }}"
+          readonly
+          style="background: var(--bg-surface-alt); border-color: var(--border-color); color: var(--text-heading);"
+        >
+        <button class="btn-cf-outline" type="button" id="copyInviteBtn">
+          <i class="bi bi-clipboard" id="copyInviteIcon"></i>
+          <span id="copyInviteLabel">Copy</span>
+        </button>
+      </div>
+
+      <a href="{% url 'team_list' %}" class="btn-cf-primary w-100 justify-content-center">
+        <i class="bi bi-people"></i>
+        <span>Done — Return to Team</span>
+      </a>
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
+<script>
+  (function () {
+    const btn = document.getElementById("copyInviteBtn");
+    const input = document.getElementById("inviteLinkField");
+    const label = document.getElementById("copyInviteLabel");
+    const icon = document.getElementById("copyInviteIcon");
+    if (!btn || !input) return;
+
+    btn.addEventListener("click", async function () {
+      try {
+        await navigator.clipboard.writeText(input.value);
+      } catch (e) {
+        input.select();
+        document.execCommand("copy");
+      }
+      if (label) label.textContent = "Copied";
+      if (icon) icon.className = "bi bi-check2";
+      setTimeout(function () {
+        if (label) label.textContent = "Copy";
+        if (icon) icon.className = "bi bi-clipboard";
+      }, 2000);
+    });
+  })();
+</script>
 {% endblock %}

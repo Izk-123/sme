@@ -1,92 +1,69 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Inventory Stock{% endblock %}
-{% block content %}
+{% block title %}Inventory Stock Report — ChumaFlow{% endblock %}
 
-{% if missing_cost_count > 0 %}
-  <div class="alert alert-warning d-flex align-items-start gap-2">
-    <i class="bi bi-exclamation-triangle-fill mt-1"></i>
-    <div>
-      <strong>{{ missing_cost_count }} product{{ missing_cost_count|pluralize }}</strong>
-      ha{{ missing_cost_count|pluralize:"s,ve" }} no cost recorded.
-      Their contribution to profit will be overstated.
-      <a href="{% url 'inventory_list' %}">Set cost prices</a>.
-    </div>
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Inventory Stock & Valuation</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      On-hand stock quantities, low-stock items, and cost vs. retail valuation.
+    </p>
   </div>
-{% endif %}
+  <a href="{% url 'reports_home' %}" class="btn-cf-outline">Reports</a>
+</div>
 
 <div class="row g-3 mb-4">
-  <div class="col-md-6">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="text-muted small text-uppercase fw-semibold mb-1">Value at Cost</div>
-        <div class="h3 mb-0 fw-bold" style="color: var(--cf-deep-teal);">
-          {% money total_cost_value %}
-        </div>
-        <div class="text-muted small">What this stock cost you</div>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Cost Value</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{% money total_cost_value %}</div>
     </div>
   </div>
-  <div class="col-md-6">
-    <div class="card h-100">
-      <div class="card-body">
-        <div class="text-muted small text-uppercase fw-semibold mb-1">Value at Retail</div>
-        <div class="h3 mb-0 fw-bold" style="color: var(--cf-flow-teal);">
-          {% money total_retail_value %}
-        </div>
-        <div class="text-muted small">If sold at current prices</div>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Retail Value</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">{% money total_retail_value %}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Low Stock SKUs</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums text-danger" style="font-weight: 800;">{{ low_stock|length }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Missing Cost</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{{ missing_cost_count }}</div>
     </div>
   </div>
 </div>
 
-{% if low_stock %}
-  <div class="alert alert-warning">
-    <strong>Low stock:</strong>
-    {% for product in low_stock %}
-      {{ product.name }} ({{ product.stock_quantity }}){% if not forloop.last %}, {% endif %}
-    {% endfor %}
-  </div>
-{% endif %}
-
-<div class="card">
-  <div class="card-body">
-    <h5 class="card-title">Current Stock</h5>
-    <table class="table table-hover table-stack">
+<div class="cf-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="cf-table">
       <thead>
         <tr>
           <th>Product</th>
-          <th class="text-end">Qty</th>
-          <th class="text-end">Unit Cost</th>
-          <th class="text-end">Unit Price</th>
+          <th class="text-end">In Stock</th>
           <th class="text-end">Cost Value</th>
           <th class="text-end">Retail Value</th>
         </tr>
       </thead>
       <tbody>
-        {% for product in products %}
+        {% for p in products %}
           <tr>
-            <td class="fw-bold">{{ product.name }}</td>
-            <td class="text-end">{{ product.stock_quantity }}</td>
-            <td class="text-end money">
-              {% if product.cost_price is not None %}{% money product.cost_price %}
-              {% else %}<span class="text-danger">Missing</span>{% endif %}
-            </td>
-            <td class="text-end money">{% money product.price %}</td>
-            <td class="text-end money">
-              {% if product.cost_value is not None %}{% money product.cost_value %}
-              {% else %}—{% endif %}
-            </td>
-            <td class="text-end money">{% money product.retail_value %}</td>
+            <td data-label="Product" class="fw-bold" style="color: var(--text-heading);">{{ p.name }}</td>
+            <td data-label="In Stock" class="text-end tabular-nums">{{ p.stock_quantity }}</td>
+            <td data-label="Cost Value" class="text-end tabular-nums">{% if p.cost_value is not None %}{% money p.cost_value %}{% else %}—{% endif %}</td>
+            <td data-label="Retail Value" class="text-end fw-bold tabular-nums">{% money p.retail_value %}</td>
           </tr>
         {% empty %}
-          <tr>
-            <td colspan="6" class="text-center text-muted py-4">No products found.</td>
-          </tr>
+          <tr><td colspan="4" class="text-center py-5 text-muted">No stock records available.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
-
 {% endblock %}

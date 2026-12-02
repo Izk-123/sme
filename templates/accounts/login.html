@@ -1,32 +1,23 @@
 {% extends "base/base_auth.html" %}
-{% block title %}Login — ChumaFlow{% endblock %}
+{% block title %}Sign In — ChumaFlow{% endblock %}
+
+{% block showcase_heading %}Welcome back to your business command center.{% endblock %}
+{% block showcase_subheading %}Pick up right where you left off—record today's sales, check stock balances, and review receivables.{% endblock %}
 
 {% block auth_content %}
-<div class="pt-4 pb-2">
-  <h5 class="card-title text-center pb-0 fs-4 fw-bold">Welcome back</h5>
-  <p class="text-center small text-muted">Sign in to your ChumaFlow account</p>
+<div class="mb-4">
+  <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">Welcome back</h1>
+  <p class="small mb-0" style="color: var(--text-muted);">Sign in to your ChumaFlow account</p>
 </div>
 
 <form class="row g-3 needs-validation" method="post" novalidate>
   {% csrf_token %}
 
-  {# ------------------------------------------------------------------ #}
-  {# Form-level banner.                                                     #}
-  {#                                                                        #}
-  {# LoginForm.clean() raises its "no such username" / "wrong password" /    #}
-  {# "account deactivated" errors as non-field errors, because they're       #}
-  {# about the *combination* of credentials rather than one field. They      #}
-  {# land here.                                                              #}
-  {#                                                                        #}
-  {# The `{% else %}` branch covers the case where only field-level          #}
-  {# validation failed (e.g. empty username) — those messages render         #}
-  {# inline below, and this banner just tells the user to look there.        #}
-  {# ------------------------------------------------------------------ #}
   {% if form.errors %}
     <div class="col-12">
       {% if form.non_field_errors %}
-        <div class="alert alert-danger d-flex align-items-start gap-2 mb-0" role="alert">
-          <i class="bi bi-exclamation-circle-fill mt-1"></i>
+        <div class="alert alert-danger d-flex align-items-start gap-2 mb-0 rounded-3 small" role="alert">
+          <i class="bi bi-exclamation-circle-fill mt-1 flex-shrink-0"></i>
           <div>
             {% for error in form.non_field_errors %}
               <div>{{ error }}</div>
@@ -34,35 +25,17 @@
           </div>
         </div>
       {% else %}
-        <div class="alert alert-danger d-flex align-items-center gap-2 mb-0" role="alert">
-          <i class="bi bi-exclamation-circle-fill"></i>
+        <div class="alert alert-danger d-flex align-items-center gap-2 mb-0 rounded-3 small" role="alert">
+          <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
           <div>Please fix the highlighted field{{ form.errors|length|pluralize }} below.</div>
         </div>
       {% endif %}
     </div>
   {% endif %}
 
-  {# ------------------------------------------------------------------ #}
-  {# Google sign-in.                                                        #}
-  {#                                                                        #}
-  {# allauth handles the OAuth dance at /accounts/google/login/. After      #}
-  {# Google authenticates, ChumaFlowSocialAdapter decides one of three:      #}
-  {#                                                                        #}
-  {#   • new user, no ChumaFlow account   →  account created, then routed    #}
-  {#                                          to /complete-signup/          #}
-  {#   • existing user, both sides verified→  identity linked, user logged   #}
-  {#                                          in, routed through             #}
-  {#                                          /post-login/                   #}
-  {#   • existing user, ChumaFlow email    →  BLOCKED with a specific       #}
-  {#     not verified                          message and sent back here   #}
-  {#                                                                        #}
-  {# The button is an <a>, not a submit — Google's flow is a full-page      #}
-  {# redirect. That's why it can sit inside the <form> without interfering   #}
-  {# with password submission.                                              #}
-  {# ------------------------------------------------------------------ #}
   <div class="col-12">
     <a href="{% url 'google_login' %}"
-       class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2">
+       class="cf-google-btn w-100 d-flex align-items-center justify-content-center gap-2">
       <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
         <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.9 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.3-.4-3.5z"/>
         <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16 18.9 13 24 13c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
@@ -74,24 +47,17 @@
   </div>
 
   <div class="col-12">
-    <div class="d-flex align-items-center gap-3 text-muted small">
-      <hr class="flex-grow-1 my-0">
-      <span>or</span>
-      <hr class="flex-grow-1 my-0">
+    <div class="d-flex align-items-center gap-3 small" style="color: var(--text-muted);">
+      <hr class="flex-grow-1 my-0" style="border-color: var(--border-subtle);">
+      <span>or sign in with username</span>
+      <hr class="flex-grow-1 my-0" style="border-color: var(--border-subtle);">
     </div>
   </div>
 
-  {# ------------------------------------------------------------------ #}
-  {# Username.                                                              #}
-  {#                                                                        #}
-  {# The `@` prefix is decorative — the actual input is form.username,       #}
-  {# which Django renders with its own Bootstrap classes via               #}
-  {# BootstrapFormMixin on LoginForm.                                       #}
-  {# ------------------------------------------------------------------ #}
   <div class="col-12">
-    <label for="{{ form.username.id_for_label }}" class="form-label fw-semibold">Username</label>
-    <div class="input-group has-validation">
-      <span class="input-group-text" style="background: var(--cf-mist); color: var(--cf-flow-teal); font-weight: 700;">@</span>
+    <label for="{{ form.username.id_for_label }}" class="form-label">Username</label>
+    <div class="input-group cf-at-group has-validation">
+      <span class="cf-at-prefix">@</span>
       {{ form.username }}
       {% if form.username.errors %}
         <div class="invalid-feedback d-block">
@@ -103,14 +69,13 @@
     </div>
   </div>
 
-  {# ------------------------------------------------------------------ #}
-  {# Password.                                                              #}
-  {#                                                                        #}
-  {# The show/hide eye button is injected by base_auth.html's script —      #}
-  {# no markup needed here.                                                 #}
-  {# ------------------------------------------------------------------ #}
   <div class="col-12">
-    <label for="{{ form.password.id_for_label }}" class="form-label fw-semibold">Password</label>
+    <div class="d-flex justify-content-between align-items-center mb-1">
+      <label for="{{ form.password.id_for_label }}" class="form-label mb-0">Password</label>
+      <a href="{% url 'password_reset' %}" class="small fw-semibold" style="color: var(--cf-flow-teal); text-decoration: none;">
+        Forgot password?
+      </a>
+    </div>
     {{ form.password }}
     {% if form.password.errors %}
       <div class="invalid-feedback d-block">
@@ -124,20 +89,21 @@
   <div class="col-12 d-flex justify-content-between align-items-center">
     <div class="form-check">
       <input class="form-check-input" type="checkbox" name="remember" id="rememberMe">
-      <label class="form-check-label" for="rememberMe">Remember me</label>
+      <label class="form-check-label small" for="rememberMe" style="color: var(--text-muted);">Keep me signed in</label>
     </div>
   </div>
 
-  <div class="col-12">
-    <button class="btn btn-primary w-100" type="submit">
-      <i class="bi bi-box-arrow-in-right me-1"></i> Sign in
+  <div class="col-12 mt-2">
+    <button class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;" type="submit">
+      <i class="bi bi-box-arrow-in-right"></i>
+      <span>Sign in</span>
     </button>
   </div>
 
-  <div class="col-12">
-    <p class="small mb-0 text-center text-muted">
-      Don't have an account?
-      <a href="{% url 'signup' %}" class="fw-semibold">Create one</a>
+  <div class="col-12 pt-1">
+    <p class="small mb-0 text-center" style="color: var(--text-muted);">
+      New to ChumaFlow?
+      <a href="{% url 'signup' %}" class="fw-bold" style="color: var(--cf-flow-teal); text-decoration: none;">Create an account</a>
     </p>
   </div>
 </form>

@@ -1,138 +1,116 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Sales Report{% endblock %}
-{% block content %}
+{% block title %}Sales Report — ChumaFlow{% endblock %}
 
-<!-- ========================= FILTERS ========================= -->
-<div class="cf-filter-card">
-  <form method="get" class="row g-3 align-items-end">
-    <div class="col-md-3">
-      <label for="id_month" class="form-label">Month</label>
-      {{ form.month }}
-    </div>
-    <div class="col-md-3">
-      <label for="id_year" class="form-label">Year</label>
-      {{ form.year }}
-    </div>
-    <div class="col-md-3">
-      <label for="id_limit" class="form-label">Limit</label>
-      {{ form.limit }}
-    </div>
-    <div class="col-md-auto">
-      <button type="submit" class="btn btn-primary">
-        <i class="bi bi-search me-1"></i> Generate
-      </button>
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Sales Report</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Top-performing items and top customers for the selected period.
+    </p>
+  </div>
+  <a href="{% url 'reports_home' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Reports</span>
+  </a>
+</div>
+
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="get" class="row g-2 align-items-end" id="salesRepForm">
+    {% for field in form %}
+      <div class="col-6 col-md-3">
+        <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">{{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endfor %}
+    <div class="col-12 col-md-3">
+      <button type="submit" class="btn-cf-primary w-100">Run Report</button>
     </div>
   </form>
 </div>
 
-{% if total_sales_revenue is not None %}
-  <!-- ========================= SUMMARY CARDS ========================= -->
-  <div class="row g-4 mb-4">
-
-    <div class="col-md-6">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Total Sales Revenue</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-              <i class="bi bi-currency-dollar"></i>
-            </div>
-            <div>
-              <h6 class="mb-0">{% money total_sales_revenue %}</h6>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-md-6">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Total Transactions</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
-              <i class="bi bi-list-check"></i>
-            </div>
-            <div>
-              <h6 class="mb-0">{{ total_transactions }}</h6>
-            </div>
-          </div>
-        </div>
+<div class="row g-3 mb-4">
+  <div class="col-6">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Period Sales Revenue</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">
+        {% money total_sales_revenue %}
       </div>
     </div>
   </div>
-
-  <div class="row g-4">
-
-    <!-- Top Selling Products -->
-    <div class="col-md-6">
-      <div class="card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Top {{ limit }} Selling Products</h5>
-          <table class="table table-hover table-stack">
-            <thead>
-              <tr>
-                <th>Product</th>
-                <th class="text-end">Qty Sold</th>
-                <th class="text-end">Revenue</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for product in top_products %}
-                <tr>
-                  <td class="fw-bold">{{ product.product__name }}</td>
-                  <td class="text-end">{{ product.total_quantity }}</td>
-                  <td class="text-end money">{% money product.total_revenue %}</td>
-                </tr>
-              {% empty %}
-                <tr>
-                  <td colspan="3" class="text-center text-muted py-4">No product sales in this period.</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
+  <div class="col-6">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Transactions</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{{ total_transactions }}</div>
     </div>
+  </div>
+</div>
 
-    <!-- Revenue by Customer -->
-    <div class="col-md-6">
-      <div class="card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Top {{ limit }} Customers by Revenue</h5>
-          <table class="table table-hover table-stack">
-            <thead>
-              <tr>
-                <th>Customer</th>
-                <th class="text-end">Total Spent</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for customer in revenue_by_customer %}
-                <tr>
-                  <td class="fw-bold">{{ customer.customer__name }}</td>
-                  <td class="text-end money">{% money customer.total_spent %}</td>
-                </tr>
-              {% empty %}
-                <tr>
-                  <td colspan="2" class="text-center text-muted py-4">No customer sales in this period.</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
+<div class="row g-3 g-md-4">
+  <div class="col-lg-6">
+    <div class="cf-card overflow-hidden">
+      <div class="p-3 p-md-4 border-bottom" style="border-color: var(--border-subtle) !important;">
+        <h2 class="h6 fw-bold mb-0">Top Products</h2>
       </div>
+      <table class="cf-table">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th class="text-end">Qty</th>
+            <th class="text-end">Revenue</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in top_products %}
+            <tr>
+              <td data-label="Product" class="fw-semibold">{{ p.product__name }}</td>
+              <td data-label="Qty" class="text-end tabular-nums">{{ p.total_quantity }}</td>
+              <td data-label="Revenue" class="text-end fw-bold tabular-nums">{% money p.total_revenue %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="text-center py-4 text-muted">No product sales in this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-
   </div>
-{% else %}
-  <div class="alert alert-info">
-    <i class="bi bi-info-circle me-1"></i>
-    Select a month, year, and limit, then click <strong>Generate</strong> to view sales analytics.
-  </div>
-{% endif %}
 
+  <div class="col-lg-6">
+    <div class="cf-card overflow-hidden">
+      <div class="p-3 p-md-4 border-bottom" style="border-color: var(--border-subtle) !important;">
+        <h2 class="h6 fw-bold mb-0">Top Customers</h2>
+      </div>
+      <table class="cf-table">
+        <thead>
+          <tr>
+            <th>Customer</th>
+            <th class="text-end">Total Spent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in revenue_by_customer %}
+            <tr>
+              <td data-label="Customer" class="fw-semibold">{{ c.customer__name }}</td>
+              <td data-label="Total Spent" class="text-end fw-bold tabular-nums">{% money c.total_spent %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="2" class="text-center py-4 text-muted">No customer sales in this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const f = document.getElementById("salesRepForm");
+    if (!f) return;
+    f.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    f.querySelectorAll("input:not([type='hidden'])").forEach((el) => el.classList.add("form-control"));
+  })();
+</script>
 {% endblock %}

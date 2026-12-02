@@ -1,50 +1,76 @@
-<div class="row g-4">
-  <!-- Today's Sales -->
-  <div class="col-md-3">
-    <div class="card h-100 border-0 shadow-sm">
-      <div class="card-body text-center">
-        <h6 class="text-uppercase small fw-semibold" style="color: var(--text-muted);">Today's Sales</h6>
-        <h3 class="mb-0" style="color: var(--cf-flow-teal); font-family: 'Nunito', sans-serif; font-weight: 700;">
-          MK{{ today_sales|floatformat:0 }}
-        </h3>
+<div class="row g-3 g-md-4 mb-3">
+  <!-- Today's Sales (always shown for active orgs) -->
+  <div class="col-6 {% if show_financials %}col-xl-3{% else %}col-xl-6{% endif %}">
+    <div class="card h-100 mb-0">
+      <div class="card-body p-3 p-md-4 d-flex align-items-start justify-content-between gap-2">
+        <div>
+          <div class="text-uppercase small fw-semibold mb-1" style="color: var(--text-muted); font-size: 0.72rem;">Today's Sales</div>
+          <h4 class="mb-0 fw-bold" style="color: var(--cf-flow-teal); font-family: 'Nunito', sans-serif;">
+            MK{{ today_sales|default:0|floatformat:0 }}
+          </h4>
+        </div>
+        <span class="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+              style="width: 38px; height: 38px; background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
+          <i class="bi bi-cart-check fs-5"></i>
+        </span>
       </div>
     </div>
   </div>
 
-  <!-- Today's Expenses -->
-  <div class="col-md-3">
-    <div class="card h-100 border-0 shadow-sm">
-      <div class="card-body text-center">
-        <h6 class="text-uppercase small fw-semibold" style="color: var(--text-muted);">Today's Expenses</h6>
-        <h3 class="mb-0 text-danger" style="font-family: 'Nunito', sans-serif; font-weight: 700;">
-          MK{{ today_expenses|floatformat:0 }}
-        </h3>
+  {% if show_financials %}
+    <!-- Today's Expenses -->
+    <div class="col-6 col-xl-3">
+      <div class="card h-100 mb-0">
+        <div class="card-body p-3 p-md-4 d-flex align-items-start justify-content-between gap-2">
+          <div>
+            <div class="text-uppercase small fw-semibold mb-1" style="color: var(--text-muted); font-size: 0.72rem;">Today's Expenses</div>
+            <h4 class="mb-0 fw-bold text-danger" style="font-family: 'Nunito', sans-serif;">
+              MK{{ today_expenses|default:0|floatformat:0 }}
+            </h4>
+          </div>
+          <span class="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0 bg-danger-light text-danger"
+                style="width: 38px; height: 38px;">
+            <i class="bi bi-cash-stack fs-5"></i>
+          </span>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- Gross Profit -->
-  <div class="col-md-3">
-    <div class="card h-100 border-0 shadow-sm">
-      <div class="card-body text-center">
-        <h6 class="text-uppercase small fw-semibold" style="color: var(--text-muted);">Gross Profit</h6>
-        <h3 class="mb-0 {% if gross_profit >= 0 %}{% else %}text-danger{% endif %}"
-            style="{% if gross_profit >= 0 %}color: var(--cf-deep-teal);{% endif %} font-family: 'Nunito', sans-serif; font-weight: 700;">
-          MK{{ gross_profit|floatformat:0 }}
-        </h3>
+    <!-- Gross Profit -->
+    <div class="col-6 col-xl-3">
+      <div class="card h-100 mb-0">
+        <div class="card-body p-3 p-md-4 d-flex align-items-start justify-content-between gap-2">
+          <div>
+            <div class="text-uppercase small fw-semibold mb-1" style="color: var(--text-muted); font-size: 0.72rem;">Gross Profit</div>
+            <h4 class="mb-0 fw-bold {% if gross_profit|default:0 < 0 %}text-danger{% endif %}"
+                style="{% if gross_profit|default:0 >= 0 %}color: var(--text-heading);{% endif %} font-family: 'Nunito', sans-serif;">
+              MK{{ gross_profit|default:0|floatformat:0 }}
+            </h4>
+          </div>
+          <span class="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+                style="width: 38px; height: 38px; background: var(--cf-mist); color: var(--cf-deep-teal);">
+            <i class="bi bi-graph-up-arrow fs-5"></i>
+          </span>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- Stock Value -->
-  <div class="col-md-3">
-    <div class="card h-100 border-0 shadow-sm">
-      <div class="card-body text-center">
-        <h6 class="text-uppercase small fw-semibold" style="color: var(--text-muted);">Stock Value</h6>
-        <h3 class="mb-0" style="color: var(--cf-gold-dark); font-family: 'Nunito', sans-serif; font-weight: 700;">
-          MK{{ stock_value|floatformat:0 }}
-        </h3>
+    <!-- Stock Value -->
+    <div class="col-6 col-xl-3">
+      <div class="card h-100 mb-0">
+        <div class="card-body p-3 p-md-4 d-flex align-items-start justify-content-between gap-2">
+          <div>
+            <div class="text-uppercase small fw-semibold mb-1" style="color: var(--text-muted); font-size: 0.72rem;">Stock Value</div>
+            <h4 class="mb-0 fw-bold" style="color: var(--cf-gold-dark); font-family: 'Nunito', sans-serif;">
+              MK{{ stock_value|default:0|floatformat:0 }}
+            </h4>
+          </div>
+          <span class="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+                style="width: 38px; height: 38px; background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
+            <i class="bi bi-box-seam fs-5"></i>
+          </span>
+        </div>
       </div>
     </div>
-  </div>
+  {% endif %}
 </div>

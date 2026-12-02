@@ -1,200 +1,143 @@
 {% extends "base/base.html" %}
-{% block page_title %}Reports{% endblock %}
+{% block title %}Reports — ChumaFlow{% endblock %}
+
 {% block content %}
-
-{% comment %}
-  Reports hub.
-
-  Cards are grouped by what an owner is usually trying to answer, not
-  alphabetically:
-
-    Overview      — how is the business doing overall?
-    P&L / Cash    — the two core financial statements (accrual & cash)
-    Sales / Stock — what sold, what's on the shelf
-    Receivables   — who owes YOU (balance view + ageing view)
-    Payables      — who YOU owe
-    Expenses      — trend over the year
-
-  Each card's icon colour reuses the app's palette so a returning user
-  recognises the section at a glance:
-    --cf-flow-teal  → money that flows in
-    --cf-gold-soft  → money you owe or spend
-    --cf-mist       → neutral / informational
-    #FDEBE7 / #8A2E1B → warning (arrears, payables)
-{% endcomment %}
-
-<div class="row g-3">
-
-  {# ---------- Overview ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-size: 1.75rem;">
-          <i class="bi bi-graph-up-arrow"></i>
-        </div>
-        <h5 class="card-title mb-1">Business Overview</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Sales, Profit, Cash Flow
-        </p>
-        <a href="{% url 'report_business' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
-      </div>
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Reports & Insights</h1>
+      <span class="cf-pill neutral">{{ request.org.name|default:"Active Shop" }} • MWK</span>
     </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      All financial metrics use a single calculation engine across statements and exports.
+    </p>
   </div>
 
-  {# ---------- Profit & Loss ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-gold-soft); color: var(--cf-gold-dark); font-size: 1.75rem;">
-          <i class="bi bi-pie-chart"></i>
-        </div>
-        <h5 class="card-title mb-1">Profit &amp; Loss</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Revenue &middot; COGS &middot; Expenses
-        </p>
-        <a href="{% url 'profit_loss' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <a href="{% url 'export_business_pdf' %}" class="btn-cf-outline">
+    <i class="bi bi-file-earmark-pdf"></i>
+    <span>Overview PDF</span>
+  </a>
+</div>
+
+<div class="row g-3 g-md-4">
+  <!-- Performance & P&L -->
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_business' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon teal"><i class="bi bi-speedometer2"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Business Performance</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Month-to-date revenue, expenses, and net profit vs. the same window last month.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Cash Report ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-mist); color: var(--cf-deep-teal); font-size: 1.75rem;">
-          <i class="bi bi-cash-stack"></i>
-        </div>
-        <h5 class="card-title mb-1">Cash Report</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Money In &amp; Out
-        </p>
-        <a href="{% url 'report_cash' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'profit_loss' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon gold"><i class="bi bi-graph-up-arrow"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Profit & Loss</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Monthly revenue, COGS, gross profit, operating expenses by category, and item margins.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Sales Report ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-size: 1.75rem;">
-          <i class="bi bi-cash-coin"></i>
-        </div>
-        <h5 class="card-title mb-1">Sales Report</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Top Products &amp; Customers
-        </p>
-        <a href="{% url 'sales_report' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_cash' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon deep"><i class="bi bi-cash-stack"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Cash Report</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Cash inflows vs. outflows plus snapshots of what customers owe you and vendor payables.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Inventory Stock ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-mist); color: var(--cf-deep-teal); font-size: 1.75rem;">
-          <i class="bi bi-box-seam"></i>
-        </div>
-        <h5 class="card-title mb-1">Inventory Stock</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Current Stock &amp; Low Stock
-        </p>
-        <a href="{% url 'report_inventory_stock' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <!-- Sales & Expense Trends -->
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'sales_report' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon teal"><i class="bi bi-bar-chart-line"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Sales Report</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Top-selling products, top spending customers, and monthly transaction volume.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Customer Debt (total balances) ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: #FDEBE7; color: #8A2E1B; font-size: 1.75rem;">
-          <i class="bi bi-people"></i>
-        </div>
-        <h5 class="card-title mb-1">Customer Debt</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Outstanding Balances
-        </p>
-        <a href="{% url 'report_customer_debt' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'expense_trends' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon coral"><i class="bi bi-calendar3"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Expense Trends</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        12-month expense breakdown with monthly average, peak month, and lowest spend month.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Debt Ageing (per-sale buckets) ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-gold-soft); color: var(--cf-gold-dark); font-size: 1.75rem;">
-          <i class="bi bi-hourglass-split"></i>
-        </div>
-        <h5 class="card-title mb-1">Debt Ageing</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          How Old Are Your Debts?
-        </p>
-        <a href="{% url 'report_debt_ageing' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_inventory_stock' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon deep"><i class="bi bi-boxes"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Inventory Stock & Valuation</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Current stock on hand, low-stock alerts, cost valuation, and projected retail value.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Supplier Payables ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: #FDEBE7; color: #8A2E1B; font-size: 1.75rem;">
-          <i class="bi bi-truck"></i>
-        </div>
-        <h5 class="card-title mb-1">Supplier Payables</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          What You Owe
-        </p>
-        <a href="{% url 'report_supplier_payables' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <!-- Debts & Payables -->
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_customer_debt' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon gold"><i class="bi bi-person-lines-fill"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Customer Debts</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Customers with outstanding balances and total receivables owed to your business.
+      </p>
+    </a>
   </div>
 
-  {# ---------- Expense Trends ---------- #}
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="card h-100">
-      <div class="card-body text-center">
-        <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
-             style="width: 64px; height: 64px; background: var(--cf-gold-soft); color: var(--cf-gold-dark); font-size: 1.75rem;">
-          <i class="bi bi-receipt"></i>
-        </div>
-        <h5 class="card-title mb-1">Expense Trends</h5>
-        <p class="card-text small mb-3" style="color: var(--text-muted);">
-          Monthly Spending
-        </p>
-        <a href="{% url 'expense_trends' %}" class="btn btn-outline-primary btn-sm stretched-link">
-          View Report <i class="bi bi-arrow-right ms-1"></i>
-        </a>
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_debt_ageing' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon coral"><i class="bi bi-hourglass-split"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
       </div>
-    </div>
+      <h2 class="h6 fw-bold mb-1">Debt Ageing</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Per-customer breakdown across Current, 1–30, 31–60, 61+ days overdue, and opening balances.
+      </p>
+    </a>
   </div>
 
+  <div class="col-md-6 col-xl-4">
+    <a href="{% url 'report_supplier_payables' %}" class="cf-card cf-card-hover p-4 d-block h-100 text-decoration-none">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <span class="cf-kpi-icon deep"><i class="bi bi-truck"></i></span>
+        <i class="bi bi-arrow-right text-muted"></i>
+      </div>
+      <h2 class="h6 fw-bold mb-1">Supplier Payables</h2>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Balances owed to suppliers across deliveries and credit expenses.
+      </p>
+    </a>
+  </div>
 </div>
 {% endblock %}

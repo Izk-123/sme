@@ -1,101 +1,109 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Cash Report{% endblock %}
-{% block content %}
+{% block title %}Cash Report — ChumaFlow{% endblock %}
 
-<div class="cf-filter-card">
-  <form method="get" class="row g-3 align-items-end">
-    <div class="col-md-3">
-      <label for="id_month" class="form-label">Month</label>{{ form.month }}
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Cash Report</h1>
+      <span class="cf-pill neutral">{{ month }}/{{ year }} • MWK</span>
     </div>
-    <div class="col-md-3">
-      <label for="id_year" class="form-label">Year</label>{{ form.year }}
-    </div>
-    <div class="col-md-auto">
-      <button type="submit" class="btn btn-primary">
-        <i class="bi bi-search me-1"></i> View
-      </button>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Cash collected vs. cash paid out, plus open customer receivables and supplier payables.
+    </p>
+  </div>
+  <a href="{% url 'reports_home' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Reports</span>
+  </a>
+</div>
+
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="get" class="row g-2 align-items-end" id="cashFilterForm">
+    {% for field in form %}
+      <div class="col-6 col-md-3">
+        <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">{{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endfor %}
+    <div class="col-12 col-md-2">
+      <button type="submit" class="btn-cf-primary w-100">Update</button>
     </div>
   </form>
 </div>
 
-<div class="row g-3">
-  <div class="col-md-6">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title text-success">Money In</h5>
-        <h3 class="fw-bold">{% money cash_in %}</h3>
-        <small class="text-muted">
-          Cash sales {% money cash_sales %} + customer payments {% money customer_payments %}
-        </small>
-      </div>
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Cash In</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: #15803D;">{% money cash_in %}</div>
     </div>
   </div>
-
-  <div class="col-md-6">
-    <div class="card info-card h-100">
-      <div class="card-body">
-        <h5 class="card-title text-danger">Money Out</h5>
-        <h3 class="fw-bold">{% money cash_out %}</h3>
-        <small class="text-muted">
-          Paid expenses {% money paid_expenses %} + supplier payments {% money supplier_payments %}
-        </small>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Cash Out</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-gold-dark);">{% money cash_out %}</div>
     </div>
   </div>
-
-  <div class="col-12">
-    <div class="card">
-      <div class="card-body">
-        <h5 class="card-title">Net Cash Movement</h5>
-        <h2 class="fw-bold {% if net_cash < 0 %}text-danger{% else %}text-success{% endif %}">
-          {% money net_cash %}
-        </h2>
-      </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Net Cash</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">{% money net_cash %}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Owed to You</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{% money total_owed_to_you %}</div>
     </div>
   </div>
 </div>
 
-<div class="alert alert-info mt-4">
-  <strong>Not counted as cash:</strong>
-  credit sales {% money credit_sales %} and unpaid expenses {% money unpaid_expenses %}.
-  They will appear here when the money actually moves.
-</div>
-
-<div class="row g-4 mt-2">
-  <div class="col-md-6">
-    <div class="card h-100">
-      <div class="card-body">
-        <h5 class="card-title">Owed to You</h5>
-        <h3 class="fw-bold text-success mb-3">{% money total_owed_to_you %}</h3>
-        {% for c in customers_owing %}
-          <div class="d-flex justify-content-between border-bottom py-1">
-            <span>{{ c.name }}</span>
-            <span class="money">{% money c.outstanding_balance %}</span>
-          </div>
-        {% empty %}
-          <p class="text-muted small mb-0">Nobody owes you right now.</p>
-        {% endfor %}
+<div class="row g-3 g-md-4">
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Customers Owing You</h2>
+        <span class="fw-bold small tabular-nums">{% money total_owed_to_you %}</span>
       </div>
+      {% for c in customers_owing %}
+        <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center mb-2" style="border-color: var(--border-subtle) !important;">
+          <a href="{% url 'customer_detail' c.pk %}" class="fw-bold small">{{ c.name }}</a>
+          <span class="fw-bold small tabular-nums">{% money c.outstanding_balance %}</span>
+        </div>
+      {% empty %}
+        <div class="small text-muted">No customer balances outstanding.</div>
+      {% endfor %}
     </div>
   </div>
 
-  <div class="col-md-6">
-    <div class="card h-100">
-      <div class="card-body">
-        <h5 class="card-title">You Owe Suppliers</h5>
-        <h3 class="fw-bold text-danger mb-3">{% money total_you_owe %}</h3>
-        {% for s in suppliers_owed %}
-          <div class="d-flex justify-content-between border-bottom py-1">
-            <span>{{ s.name }}</span>
-            <span class="money">{% money s.outstanding_balance %}</span>
-          </div>
-        {% empty %}
-          <p class="text-muted small mb-0">You owe no suppliers right now.</p>
-        {% endfor %}
+  <div class="col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Suppliers You Owe</h2>
+        <span class="fw-bold small tabular-nums">{% money total_you_owe %}</span>
       </div>
+      {% for s in suppliers_owed %}
+        <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center mb-2" style="border-color: var(--border-subtle) !important;">
+          <a href="{% url 'supplier_detail' s.pk %}" class="fw-bold small">{{ s.name }}</a>
+          <span class="fw-bold small tabular-nums">{% money s.outstanding_balance %}</span>
+        </div>
+      {% empty %}
+        <div class="small text-muted">No supplier balances outstanding.</div>
+      {% endfor %}
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block extra_js %}
+<script>
+  (function () {
+    const f = document.getElementById("cashFilterForm");
+    if (!f) return;
+    f.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    f.querySelectorAll("input:not([type='hidden'])").forEach((el) => el.classList.add("form-control"));
+  })();
+</script>
 {% endblock %}

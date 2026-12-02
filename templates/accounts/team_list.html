@@ -1,53 +1,215 @@
-<<<<<<< HEAD
 {% extends "base/base.html" %}
-{% block page_title %}Your Team{% endblock %}
-{% block content %}
+{% block title %}Team — ChumaFlow{% endblock %}
 
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+{% block extra_css %}
+<style>
+  .cf-team-avatar {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: var(--cf-flow-teal-soft);
+    color: var(--cf-flow-teal);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.95rem;
+    border: 2px solid var(--border-color);
+  }
+
+  .cf-team-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    justify-content: flex-end;
+  }
+
+  @media (max-width: 767.98px) {
+    .cf-team-actions {
+      justify-content: flex-start;
+      width: 100%;
+      padding-top: 0.5rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
   <div>
-    <h2 class="mb-0 fw-bold">Team</h2>
-    <small class="text-muted">{{ memberships|length }} member{{ memberships|length|pluralize }}</small>
+    <h1 class="h4 fw-bold mb-0">Team</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Manage staff roles, access status, and pending invitations for {{ request.organization.name }}.
+    </p>
   </div>
-  <a href="{% url 'invite_employee' %}" class="btn btn-primary btn-sm">
-    <i class="bi bi-person-plus me-1"></i> Invite Employee
+  <a href="{% url 'invite_employee' %}" class="btn-cf-primary">
+    <i class="bi bi-person-plus"></i>
+    <span>Invite employee</span>
   </a>
 </div>
 
-{% if memberships %}
-  <div class="card">
-    <div class="card-body">
-      <table class="table table-hover datatable table-stack">
+<!-- Active & Inactive Team Members -->
+<div class="cf-card p-3 p-md-4 mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="h6 fw-bold mb-0 d-flex align-items-center gap-2">
+      <i class="bi bi-people" style="color: var(--cf-flow-teal);"></i>
+      <span>Team Members</span>
+    </h2>
+    <span class="cf-pill neutral tabular-nums">{{ memberships|length }}</span>
+  </div>
+
+  {% if memberships %}
+    <div class="table-responsive">
+      <table class="cf-table align-middle">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Email</th>
+            <th>Member</th>
             <th>Role</th>
             <th>Status</th>
-            <th>Actions</th>
+            <th class="text-end">Actions</th>
           </tr>
         </thead>
         <tbody>
-          {% for membership in memberships %}
+          {% for m in memberships %}
             <tr>
-              <td class="fw-bold">{{ membership.user.profile.display_name|default:membership.user.username }}</td>
-              <td class="text-break">{{ membership.user.email|default:"—" }}</td>
-              <td>{{ membership.role.name }}</td>
-              <td>
-                {% if membership.is_active %}
-                  <span class="badge bg-success">Active</span>
+              <td data-label="Member">
+                <div class="d-flex align-items-center gap-2.5">
+                  {% if m.user.profile.profile_photo %}
+                    <img src="{{ m.user.profile.profile_photo.url }}" alt="{{ m.user.username }}" class="cf-team-avatar">
+                  {% else %}
+                    <span class="cf-team-avatar">
+                      {{ m.user.profile.display_name|default:m.user.username|slice:":1"|upper }}
+                    </span>
+                  {% endif %}
+                  <div class="min-w-0">
+                    <div class="fw-bold text-truncate" style="color: var(--text-heading);">
+                      {{ m.user.profile.display_name|default:m.user.username }}
+                    </div>
+                    <div class="small text-truncate" style="color: var(--text-muted);">
+                      @{{ m.user.username }}{% if m.user.email %} · {{ m.user.email }}{% endif %}
+                    </div>
+                  </div>
+                </div>
+              </td>
+
+              <td data-label="Role">
+                <span class="cf-pill neutral">{{ m.role.name }}</span>
+              </td>
+
+              <td data-label="Status">
+                {% if m.is_active %}
+                  <span class="cf-pill paid">Active</span>
                 {% else %}
-                  <span class="badge bg-secondary">Inactive</span>
+                  <span class="cf-pill out-of-stock">Inactive</span>
                 {% endif %}
               </td>
-              <td>
-                <form method="post" action="{% url 'toggle_employee_active' membership.pk %}" style="display:inline;">
+
+              <td data-label="Actions">
+                {% if m.role.slug != "owner" and m.user_id != request.user.pk %}
+                  <div class="cf-team-actions">
+                    <a href="{% url 'team_member_edit' m.pk %}" class="btn-cf-outline btn-cf-sm" title="Edit member">
+                      <i class="bi bi-pencil"></i>
+                      <span>Edit</span>
+                    </a>
+
+                    <form method="post" action="{% url 'reset_access' m.pk %}" class="d-inline"
+                          onsubmit="return confirm('Issue a one-time password reset link for {{ m.user.username }}?');">
+                      {% csrf_token %}
+                      <button type="submit" class="btn-cf-outline btn-cf-sm" title="Issue reset link">
+                        <i class="bi bi-key"></i>
+                        <span>Reset</span>
+                      </button>
+                    </form>
+
+                    <form method="post" action="{% url 'toggle_employee_active' m.pk %}" class="d-inline">
+                      {% csrf_token %}
+                      <button type="submit" class="btn-cf-outline btn-cf-sm">
+                        {% if m.is_active %}
+                          <i class="bi bi-pause-circle"></i>
+                          <span>Deactivate</span>
+                        {% else %}
+                          <i class="bi bi-play-circle"></i>
+                          <span>Activate</span>
+                        {% endif %}
+                      </button>
+                    </form>
+                  </div>
+                {% else %}
+                  <span class="small" style="color: var(--text-muted);">Owner</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="text-center py-5 rounded-3" style="border: 1.5px dashed var(--border-color); background: var(--bg-surface-alt);">
+      <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;">
+        <i class="bi bi-people"></i>
+      </span>
+      <p class="fw-bold mt-2 mb-1" style="color: var(--text-heading);">No other team members yet</p>
+      <p class="small mb-3" style="color: var(--text-muted);">
+        Invite staff members and assign roles to collaborate in {{ request.organization.name }}.
+      </p>
+      <a href="{% url 'invite_employee' %}" class="btn-cf-primary btn-cf-sm">
+        <i class="bi bi-person-plus"></i>
+        <span>Invite your first employee</span>
+      </a>
+    </div>
+  {% endif %}
+</div>
+
+<!-- Pending Invitations -->
+<div class="cf-card p-3 p-md-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="h6 fw-bold mb-0 d-flex align-items-center gap-2">
+      <i class="bi bi-envelope-paper" style="color: var(--cf-gold-dark);"></i>
+      <span>Pending Invitations</span>
+    </h2>
+    <span class="cf-pill warning tabular-nums">{{ pending_invitations|length }}</span>
+  </div>
+
+  {% if pending_invitations %}
+    <div class="table-responsive">
+      <table class="cf-table align-middle">
+        <thead>
+          <tr>
+            <th>Invitee</th>
+            <th>Role</th>
+            <th>Contact</th>
+            <th>Expires</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in pending_invitations %}
+            <tr>
+              <td data-label="Invitee" class="fw-bold" style="color: var(--text-heading);">
+                {{ inv.full_name }}
+              </td>
+              <td data-label="Role">
+                <span class="cf-pill neutral">{{ inv.role.name }}</span>
+              </td>
+              <td data-label="Contact" class="small" style="color: var(--text-muted);">
+                {% if inv.email %}{{ inv.email }}{% endif %}
+                {% if inv.email and inv.phone_number %} · {% endif %}
+                {% if inv.phone_number %}<span class="tabular-nums">{{ inv.phone_number }}</span>{% endif %}
+                {% if not inv.email and not inv.phone_number %}—{% endif %}
+              </td>
+              <td data-label="Expires" class="small tabular-nums" style="color: var(--text-muted);">
+                {{ inv.expires_at|date:"d M Y, H:i" }}
+              </td>
+              <td data-label="Actions" class="text-end">
+                <form method="post" action="{% url 'revoke_invitation' inv.pk %}" class="d-inline"
+                      onsubmit="return confirm('Revoke invitation for {{ inv.full_name }}?');">
                   {% csrf_token %}
-                  <button type="submit" class="btn btn-outline-secondary btn-sm"
-                          title="{% if membership.is_active %}Deactivate{% else %}Reactivate{% endif %}">
-                    <i class="bi bi-{% if membership.is_active %}pause{% else %}play{% endif %} me-1"></i>
-                    <span class="d-none d-lg-inline">
-                      {% if membership.is_active %}Deactivate{% else %}Activate{% endif %}
-                    </span>
+                  <button type="submit" class="btn-cf-outline btn-cf-sm text-danger">
+                    <i class="bi bi-x-circle"></i>
+                    <span>Revoke</span>
                   </button>
                 </form>
               </td>
@@ -56,83 +218,13 @@
         </tbody>
       </table>
     </div>
-  </div>
-{% else %}
-  {% url 'invite_employee' as invite_url %}
-  <div class="card">
-    <div class="card-body">
-      {% include "components/_empty_state.html" with icon="bi-people" title="Just you so far" message="Invite your cashier, stock clerk, or accountant. They get their own login and see only what their role allows." action_url=invite_url action_label="Invite your first employee" %}
+  {% else %}
+    <div class="text-center py-4 rounded-3" style="border: 1.5px dashed var(--border-color); background: var(--bg-surface-alt);">
+      <p class="fw-bold mb-1 small" style="color: var(--text-heading);">No pending invitations</p>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        Active invite links that haven't been accepted yet will appear here.
+      </p>
     </div>
-  </div>
-{% endif %}
-
-=======
-{% extends "base/base.html" %}
-{% block page_title %}Your Team{% endblock %}
-{% block content %}
-
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <div>
-    <h2 class="mb-0 fw-bold">Team</h2>
-    <small class="text-muted">{{ memberships|length }} member{{ memberships|length|pluralize }}</small>
-  </div>
-  <a href="{% url 'invite_employee' %}" class="btn btn-primary btn-sm">
-    <i class="bi bi-person-plus me-1"></i> Invite Employee
-  </a>
+  {% endif %}
 </div>
-
-{% if memberships %}
-  <div class="card">
-    <div class="card-body">
-      <table class="table table-hover datatable table-stack">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for membership in memberships %}
-            <tr>
-              <td class="fw-bold">{{ membership.user.profile.display_name|default:membership.user.username }}</td>
-              <td class="text-break">{{ membership.user.email|default:"—" }}</td>
-              <td>{{ membership.role.name }}</td>
-              <td>
-                {% if membership.is_active %}
-                  <span class="badge bg-success">Active</span>
-                {% else %}
-                  <span class="badge bg-secondary">Inactive</span>
-                {% endif %}
-              </td>
-              <td>
-                <form method="post" action="{% url 'toggle_employee_active' membership.pk %}" style="display:inline;">
-                  {% csrf_token %}
-                  <button type="submit" class="btn btn-outline-secondary btn-sm"
-                          title="{% if membership.is_active %}Deactivate{% else %}Reactivate{% endif %}">
-                    <i class="bi bi-{% if membership.is_active %}pause{% else %}play{% endif %} me-1"></i>
-                    <span class="d-none d-lg-inline">
-                      {% if membership.is_active %}Deactivate{% else %}Activate{% endif %}
-                    </span>
-                  </button>
-                </form>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-{% else %}
-  {% url 'invite_employee' as invite_url %}
-  <div class="card">
-    <div class="card-body">
-      {% include "components/_empty_state.html" with icon="bi-people" title="Just you so far" message="Invite your cashier, stock clerk, or accountant. They get their own login and see only what their role allows." action_url=invite_url action_label="Invite your first employee" %}
-    </div>
-  </div>
-{% endif %}
-
->>>>>>> e3b67a5 (new files)
 {% endblock %}

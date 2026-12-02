@@ -1,143 +1,88 @@
 {% extends "base/base.html" %}
 {% load money %}
-{% block page_title %}Expense Trends{% endblock %}
-{% block content %}
+{% block title %}Expense Trends — ChumaFlow{% endblock %}
 
-<div class="cf-filter-card">
-  <form method="get" class="row g-3 align-items-end">
-    <div class="col-md-3">
-      <label for="id_year" class="form-label">Year</label>
-      {{ form.year }}
-    </div>
-    <div class="col-md-auto">
-      <button type="submit" class="btn btn-primary">
-        <i class="bi bi-search me-1"></i> View
-      </button>
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Expense Trends</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Monthly spending rhythm across the selected year.
+    </p>
+  </div>
+  <a href="{% url 'reports_home' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Reports</span>
+  </a>
+</div>
+
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="get" class="row g-2 align-items-end" id="expTrendForm">
+    {% for field in form %}
+      <div class="col-6 col-md-3">
+        <label for="{{ field.id_for_label }}" class="form-label small fw-bold mb-1">{{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endfor %}
+    <div class="col-6 col-md-2">
+      <button type="submit" class="btn-cf-primary w-100">View Year</button>
     </div>
   </form>
 </div>
 
-{% if yearly_total is not None %}
-  <div class="row g-4 mb-4">
-
-    <div class="col-md-6 col-lg-3">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Total Expenses</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
-              <i class="bi bi-currency-dollar"></i>
-            </div>
-            <div><h6 class="mb-0">{% money yearly_total %}</h6></div>
-          </div>
-        </div>
-      </div>
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Yearly Total</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800;">{% money yearly_total %}</div>
     </div>
-
-    <div class="col-md-6 col-lg-3">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Monthly Average</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-              <i class="bi bi-bar-chart"></i>
-            </div>
-            <div><h6 class="mb-0">{% money average %}</h6></div>
-          </div>
-        </div>
-      </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Monthly Average</div>
+      <div class="h5 fw-extrabold mb-0 tabular-nums" style="font-weight: 800; color: var(--cf-flow-teal);">{% money average %}</div>
     </div>
-
-    <div class="col-md-6 col-lg-3">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Highest Month</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
-              <i class="bi bi-arrow-up-circle"></i>
-            </div>
-            <div>
-              <h6 class="mb-0">{% if max_month %}{{ max_month_name }}{% else %}—{% endif %}</h6>
-              <small class="text-muted">{% money max_value %}</small>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-md-6 col-lg-3">
-      <div class="card info-card h-100">
-        <div class="card-body">
-          <h5 class="card-title">Lowest Month</h5>
-          <div class="d-flex align-items-center">
-            <div class="card-icon rounded-circle d-flex align-items-center justify-content-center me-3"
-                 style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-              <i class="bi bi-arrow-down-circle"></i>
-            </div>
-            <div>
-              <h6 class="mb-0">{% if min_month %}{{ min_month_name }}{% else %}—{% endif %}</h6>
-              <small class="text-muted">{% money min_value %}</small>
-            </div>
-          </div>
-        </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Highest Month</div>
+      <div class="h6 fw-bold mb-0 tabular-nums">
+        {% if max_month_name %}{{ max_month_name }} ({% money max_value %}){% else %}—{% endif %}
       </div>
     </div>
   </div>
-
-  <div class="card">
-    <div class="card-body">
-      <h5 class="card-title">{{ year }} Monthly Expense Breakdown</h5>
-      <div class="table-responsive">
-        <table class="table table-hover align-middle">
-          <thead>
-            <tr>
-              <th>Month</th>
-              {% for month in months %}
-                <th class="text-center">{{ month.name }}</th>
-              {% endfor %}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th>Amount (MK)</th>
-              {% for month in months %}
-                <td class="text-end">
-                  {% if month.amount == max_value and max_value > 0 %}
-                    <span class="badge" style="background: var(--cf-gold-soft); color: var(--cf-gold-dark); font-weight: 700;">
-                      {% money month.amount %}
-                    </span>
-                  {% elif month.amount == min_value and min_value > 0 %}
-                    <span class="badge" style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal); font-weight: 700;">
-                      {% money month.amount %}
-                    </span>
-                  {% else %}
-                    {% money month.amount %}
-                  {% endif %}
-                </td>
-              {% endfor %}
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="mt-3 small" style="color: var(--text-muted);">
-        <span class="badge me-2" style="background: var(--cf-gold-soft); color: var(--cf-gold-dark);">
-          <i class="bi bi-arrow-up me-1"></i>Highest
-        </span>
-        <span class="badge" style="background: var(--cf-flow-teal-soft); color: var(--cf-flow-teal);">
-          <i class="bi bi-arrow-down me-1"></i>Lowest
-        </span>
+  <div class="col-6 col-lg-3">
+    <div class="cf-kpi-box">
+      <div class="small fw-semibold text-muted mb-2">Lowest Active Month</div>
+      <div class="h6 fw-bold mb-0 tabular-nums">
+        {% if min_month_name %}{{ min_month_name }} ({% money min_value %}){% else %}—{% endif %}
       </div>
     </div>
   </div>
-{% else %}
-  <div class="alert alert-info">
-    <i class="bi bi-info-circle me-1"></i>
-    Select a year and click <strong>View</strong> to see your expense trends.
-  </div>
-{% endif %}
+</div>
 
+<div class="cf-card p-3 p-md-4">
+  <h2 class="h6 fw-bold mb-3">Monthly Breakdown ({{ year|default:"Year" }})</h2>
+  <div class="row g-2 g-md-3">
+    {% for m in months %}
+      <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+        <div class="p-3 rounded-3 border" style="border-color: var(--border-subtle) !important; background: var(--bg-surface-hover);">
+          <div class="small fw-bold text-muted">{{ m.name }}</div>
+          <div class="fw-bold small tabular-nums mt-1">{% money m.amount %}</div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const f = document.getElementById("expTrendForm");
+    if (!f) return;
+    f.querySelectorAll("select").forEach((el) => el.classList.add("form-select"));
+    f.querySelectorAll("input:not([type='hidden'])").forEach((el) => el.classList.add("form-control"));
+  })();
+</script>
 {% endblock %}

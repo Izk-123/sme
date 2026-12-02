@@ -1,75 +1,81 @@
 {% extends "base/base_auth.html" %}
 {% block title %}Confirm your account — ChumaFlow{% endblock %}
 
-{% block auth_content %}
+{% block showcase_heading %}One quick step to unlock protected actions.{% endblock %}
+{% block showcase_subheading %}Confirming your contact channel keeps your workspace safe when inviting staff, exporting records, or handling payments.{% endblock %}
 
-{# Decide the copy once, from the user's stored preference, so the page #}
-{# reflects whichever channel they picked at signup. --profile is the  #}
-{# OneToOne related name on UserProfile; --preferred_verification_     #}
-{# channel is set by SignupForm.save().                                 #}
+{% block auth_content %}
 {% with channel=user.profile.preferred_verification_channel|default:"email" %}
   {% if channel == "whatsapp" %}
-    {% with channel_label="WhatsApp" destination=primary_phone.number|default:"your WhatsApp number" icon="bi-whatsapp" %}
-      <div class="pt-4 pb-2">
-        <h5 class="card-title text-center pb-0 fs-4 fw-bold">Confirm your account</h5>
-        <p class="text-center small text-muted">
-          We sent a confirmation link to <strong>{{ destination }}</strong> on WhatsApp.
-          Open it to unlock your account.
-        </p>
+    <div class="mb-3 text-center">
+      <div class="cf-kpi-icon teal mx-auto mb-3" style="width: 52px; height: 52px; font-size: 1.35rem;">
+        <i class="bi bi-whatsapp"></i>
       </div>
-
-      <div class="rounded p-3 mb-3 d-flex align-items-start gap-3"
-           style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--cf-deep-teal);">
-        <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
-        <div class="small">
-          Didn't get the message? Check your WhatsApp notifications, then request a new one below.
-          The link expires in 3 days.
-        </div>
-      </div>
-
-      <form method="post" action="{% url 'resend_verification_email' %}" class="mb-3">
-        {% csrf_token %}
-        <button type="submit" class="btn btn-primary w-100">
-          <i class="bi {{ icon }} me-1"></i> Resend WhatsApp message
-        </button>
-      </form>
-    {% endwith %}
-  {% else %}
-    <div class="pt-4 pb-2">
-      <h5 class="card-title text-center pb-0 fs-4 fw-bold">Confirm your email</h5>
-      <p class="text-center small text-muted">
-        We sent a confirmation link to <strong>{{ user.email }}</strong>.
-        Click it to unlock your account.
+      <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">Confirm your account</h1>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        We sent a confirmation link to
+        <strong style="color: var(--text-heading);">{{ primary_phone.number|default:"your WhatsApp number" }}</strong>
+        on WhatsApp. Open it to unlock your account.
       </p>
     </div>
 
-    <div class="rounded p-3 mb-3 d-flex align-items-start gap-3"
-         style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--cf-deep-teal);">
-      <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
-      <div class="small">
-        Didn't get the email? Check spam, then request a new one below.
-        The link expires in 3 days.
+    <div class="rounded-3 p-3 mb-3 d-flex align-items-start gap-2.5 small"
+         style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--text-heading);">
+      <i class="bi bi-info-circle-fill flex-shrink-0 mt-0.5" style="color: var(--cf-flow-teal);"></i>
+      <div>
+        Didn't get the message? Check your WhatsApp messages, then request a fresh link below. Links expire after 3 days.
       </div>
     </div>
 
     <form method="post" action="{% url 'resend_verification_email' %}" class="mb-3">
       {% csrf_token %}
-      <button type="submit" class="btn btn-primary w-100">
-        <i class="bi bi-envelope me-1"></i> Resend verification email
+      <button type="submit" class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;">
+        <i class="bi bi-whatsapp"></i>
+        <span>Resend WhatsApp message</span>
+      </button>
+    </form>
+  {% else %}
+    <div class="mb-3 text-center">
+      <div class="cf-kpi-icon teal mx-auto mb-3" style="width: 52px; height: 52px; font-size: 1.35rem;">
+        <i class="bi bi-envelope-check"></i>
+      </div>
+      <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">Confirm your email</h1>
+      <p class="small mb-0" style="color: var(--text-muted);">
+        We sent a confirmation link to
+        <strong style="color: var(--text-heading);">{{ user.email|default:"your email address" }}</strong>.
+        Click it to unlock your account.
+      </p>
+    </div>
+
+    <div class="rounded-3 p-3 mb-3 d-flex align-items-start gap-2.5 small"
+         style="background: var(--cf-flow-teal-soft); border: 1px solid var(--cf-flow-teal); color: var(--text-heading);">
+      <i class="bi bi-info-circle-fill flex-shrink-0 mt-0.5" style="color: var(--cf-flow-teal);"></i>
+      <div>
+        Didn't get the email? Check your spam or junk folder, then request a new link below. Links expire after 3 days.
+      </div>
+    </div>
+
+    <form method="post" action="{% url 'resend_verification_email' %}" class="mb-3">
+      {% csrf_token %}
+      <button type="submit" class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;">
+        <i class="bi bi-envelope"></i>
+        <span>Resend verification email</span>
       </button>
     </form>
   {% endif %}
 {% endwith %}
 
-<div class="d-flex gap-2">
-  <a href="{% url 'settings' %}#security" class="btn btn-outline-secondary flex-grow-1">
-    <i class="bi bi-gear me-1"></i> Settings
+<div class="d-flex flex-column flex-sm-row gap-2">
+  <a href="{% url 'settings' %}#security" class="btn-cf-outline flex-grow-1 justify-content-center">
+    <i class="bi bi-gear"></i>
+    <span>Settings</span>
   </a>
   {# Logout is POST-only in Django 5.0+ — a plain <a href> would 405. #}
   <form method="post" action="{% url 'logout' %}" class="flex-grow-1 m-0">
     {% csrf_token %}
-    <button type="submit" class="btn btn-outline-secondary w-100">
-      <i class="bi bi-box-arrow-right me-1"></i> Sign out
+    <button type="submit" class="btn-cf-outline w-100 justify-content-center">
+      <i class="bi bi-box-arrow-right"></i>
+      <span>Sign out</span>
     </button>
   </form>
 </div>

@@ -4,132 +4,543 @@
 
 <head>
   <meta charset="utf-8">
-  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <!-- ==================== THEME SETUP (Prevents Flash) ==================== -->
   <script>
     (function () {
-      const saved = localStorage.getItem("sme-theme");
-      const theme =
-        saved ||
-        (window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark"
-          : "light");
-      document.documentElement.setAttribute("data-theme", theme);
+      try {
+        const saved = localStorage.getItem("sme-theme");
+        const prefersDark =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme = saved || (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
     })();
   </script>
 
   <title>{% block title %}ChumaFlow{% endblock %}</title>
-  <meta content="Simple business software for Malawian SMEs." name="description">
-  <meta content="sales, stock, customers, expenses, Malawi, SME, business" name="keywords">
+  <meta name="description" content="Simple business software for Malawian SMEs.">
+  <meta name="keywords" content="sales, stock, customers, expenses, Malawi, SME, business">
 
   <!-- ==================== FAVICON ==================== -->
-  <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}" />
-  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'icons/favicon-32.png' %}" />
-  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'icons/favicon-16.png' %}" />
-  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'icons/apple-touch-icon.png' %}" />
-  <meta name="theme-color" content="#12A5A0" />
+  <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'icons/favicon-32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'icons/favicon-16.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'icons/apple-touch-icon.png' %}">
+  <meta name="theme-color" content="#12A5A0">
 
-  <!-- ==================== GOOGLE FONTS ==================== -->
-  <link href="https://fonts.googleapis.com/css?family=Open+Sans:300,300i,400,400i,600,600i,700,700i|Nunito:300,300i,400,400i,600,600i,700,700i|Poppins:300,300i,400,400i,500,500i,600,600i,700,700i" rel="stylesheet">
-
-  <!-- ==================== VENDOR CSS (CDN) ==================== -->
+  <!-- ==================== FONTS & CORE STYLES ==================== -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=Open+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.snow.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.bubble.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/simple-datatables@7.1.0/dist/style.css" rel="stylesheet">
 
-  <!-- ==================== MAIN CSS ==================== -->
+  <!-- ==================== APP DESIGN SYSTEM ==================== -->
   <link href="{% static 'css/app.css' %}" rel="stylesheet">
+
+  <style>
+    /* =====================================================================
+     * Split-Screen Auth Architecture (Aligned with app.css tokens)
+     * ===================================================================== */
+    body.cf-auth-body {
+      min-height: 100vh;
+      margin: 0;
+      background-color: var(--bg-body);
+      color: var(--text-body);
+      font-family: "Open Sans", sans-serif;
+    }
+
+    .cf-auth-split {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+
+    @media (min-width: 992px) {
+      .cf-auth-split {
+        grid-template-columns: 44% 56%;
+      }
+    }
+
+    @media (min-width: 1280px) {
+      .cf-auth-split {
+        grid-template-columns: 42% 58%;
+      }
+    }
+
+    /* ---------------- Left Brand Showcase Panel ---------------- */
+    .cf-auth-showcase {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(155deg, var(--cf-deep-teal) 0%, var(--cf-deep-teal-2) 52%, var(--cf-flow-teal) 100%);
+      color: #FFFFFF;
+      padding: 2.5rem 2.75rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .cf-auth-showcase::before {
+      content: "";
+      position: absolute;
+      width: 420px;
+      height: 420px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(245, 184, 46, 0.22) 0%, rgba(245, 184, 46, 0) 70%);
+      top: -120px;
+      right: -120px;
+      pointer-events: none;
+    }
+
+    .cf-auth-showcase::after {
+      content: "";
+      position: absolute;
+      width: 340px;
+      height: 340px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 70%);
+      bottom: -100px;
+      left: -80px;
+      pointer-events: none;
+    }
+
+    .cf-showcase-preview {
+      background: rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 18px;
+      padding: 1.35rem;
+      box-shadow: 0 20px 40px -15px rgba(5, 25, 26, 0.45);
+    }
+
+    .cf-showcase-bar {
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+
+    .cf-showcase-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--cf-gold);
+    }
+
+    /* ---------------- Right Form Workspace ---------------- */
+    .cf-auth-workspace {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      background-color: var(--bg-body);
+    }
+
+    .cf-auth-topbar {
+      padding: 1.15rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    @media (min-width: 992px) {
+      .cf-auth-topbar {
+        justify-content: flex-end;
+        padding: 1.35rem 2.25rem 0.5rem;
+      }
+    }
+
+    .cf-auth-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      text-decoration: none;
+      font-family: "Nunito", sans-serif;
+      font-weight: 800;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+
+    .cf-auth-theme-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      color: var(--text-heading);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .cf-auth-theme-btn:hover {
+      background: var(--bg-surface-alt);
+      border-color: var(--cf-flow-teal);
+      color: var(--cf-flow-teal);
+    }
+
+    .cf-auth-main {
+      flex: 1 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem 1.25rem 2.5rem;
+    }
+
+    .cf-auth-shell {
+      width: 100%;
+      max-width: {% block auth_max_width %}440px{% endblock %};
+    }
+
+    .cf-auth-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 20px;
+      padding: 1.65rem;
+      box-shadow: var(--shadow-card);
+    }
+
+    @media (min-width: 576px) {
+      .cf-auth-card {
+        padding: 2.15rem;
+      }
+    }
+
+    /* ---------------- Unified Form Controls & Input Groups ---------------- */
+    .cf-auth-card label.form-label {
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: var(--text-heading);
+      margin-bottom: 0.35rem;
+    }
+
+    .cf-auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]),
+    .cf-auth-card select,
+    .cf-auth-card textarea {
+      min-height: 44px;
+      padding: 0.55rem 0.85rem;
+      border-radius: 11px;
+      border: 1.5px solid var(--border-color);
+      background-color: var(--bg-surface-alt);
+      color: var(--text-heading);
+      font-size: 0.92rem;
+      transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    /* Standalone inputs get full width; input-group children stay inline */
+    .cf-auth-card :not(.input-group) > input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]),
+    .cf-auth-card :not(.input-group) > select,
+    .cf-auth-card :not(.input-group) > textarea {
+      width: 100%;
+    }
+
+    .cf-auth-card .input-group {
+      flex-wrap: nowrap;
+      align-items: stretch;
+    }
+
+    .cf-auth-card .input-group > input {
+      flex: 1 1 auto;
+      width: 1%;
+      min-width: 0;
+    }
+
+    .cf-auth-card input:focus,
+    .cf-auth-card select:focus,
+    .cf-auth-card textarea:focus {
+      outline: none;
+      background-color: var(--bg-surface);
+      border-color: var(--cf-flow-teal);
+      box-shadow: 0 0 0 3px rgba(18, 165, 160, 0.16);
+      z-index: 2;
+    }
+
+    /* Override Chrome/Edge autofill pale-blue tint so dark & light surfaces stay clean */
+    .cf-auth-card input:-webkit-autofill,
+    .cf-auth-card input:-webkit-autofill:hover,
+    .cf-auth-card input:-webkit-autofill:focus {
+      -webkit-text-fill-color: var(--text-heading);
+      -webkit-box-shadow: 0 0 0 1000px var(--bg-surface-alt) inset;
+      transition: background-color 5000s ease-in-out 0s;
+    }
+
+    .cf-google-btn {
+      min-height: 46px;
+      border-radius: 11px;
+      border: 1.5px solid var(--border-color);
+      background-color: var(--bg-surface);
+      color: var(--text-heading);
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-decoration: none;
+      transition: all 0.18s ease;
+    }
+
+    .cf-google-btn:hover {
+      background-color: var(--bg-surface-alt);
+      color: var(--text-heading);
+      border-color: var(--cf-flow-teal);
+      transform: translateY(-1px);
+    }
+
+    .cf-at-prefix {
+      min-height: 44px;
+      background-color: var(--bg-surface-alt);
+      color: var(--cf-flow-teal);
+      border: 1.5px solid var(--border-color);
+      border-right: 0;
+      border-top-left-radius: 11px;
+      border-bottom-left-radius: 11px;
+      font-weight: 800;
+      padding: 0 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cf-at-group input {
+      border-top-left-radius: 0 !important;
+      border-bottom-left-radius: 0 !important;
+    }
+
+    .password-toggle-group input.form-control,
+    .password-toggle-group input {
+      border-top-right-radius: 0 !important;
+      border-bottom-right-radius: 0 !important;
+    }
+
+    .password-toggle-group .cf-pw-toggle-btn {
+      min-height: 44px;
+      border: 1.5px solid var(--border-color);
+      border-left: 0;
+      background-color: var(--bg-surface-alt);
+      color: var(--text-muted);
+      border-top-right-radius: 11px;
+      border-bottom-right-radius: 11px;
+      padding: 0 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .password-toggle-group .cf-pw-toggle-btn:hover {
+      color: var(--cf-flow-teal);
+      background-color: var(--bg-surface-hover);
+    }
+
+    .cf-auth-card .form-check-input {
+      width: 1.05em;
+      height: 1.05em;
+      margin-top: 0.2em;
+      border-color: var(--border-color);
+      background-color: var(--bg-surface-alt);
+    }
+
+    .cf-auth-card .form-check-input:checked {
+      background-color: var(--cf-flow-teal);
+      border-color: var(--cf-flow-teal);
+    }
+
+    .cf-auth-footer {
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 1.35rem;
+    }
+
+    .cf-auth-footer a {
+      color: var(--cf-flow-teal);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .cf-auth-footer a:hover {
+      text-decoration: underline;
+    }
+  </style>
+
+  {% block extra_css %}{% endblock %}
 </head>
 
-<body>
+<body class="cf-auth-body">
+  <div class="cf-auth-split">
 
-  <main>
-    <div class="container">
+    <!-- ==================== LEFT BRAND SHOWCASE (Desktop) ==================== -->
+    <aside class="cf-auth-showcase d-none d-lg-flex">
+      <div class="position-relative" style="z-index: 1;">
+        <a href="{% url 'home' %}" class="cf-auth-brand text-white" aria-label="ChumaFlow home">
+          <svg width="38" height="38" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="rgba(255,255,255,0.16)" />
+            <path d="M24.5 12A9 9 0 1 0 24.5 24" fill="none" stroke="#F5B82E" stroke-width="4" stroke-linecap="round" />
+            <path d="M13.5 19c1.6-2.4 3.2-2.4 4.8 0s3.2 2.4 4.8 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
+          </svg>
+          <span>ChumaFlow</span>
+        </a>
+      </div>
 
-      <section class="section register min-vh-100 d-flex flex-column align-items-center justify-content-center py-4">
-        <div class="container">
-          <div class="row justify-content-center">
-            <div class="col-lg-4 col-md-6 d-flex flex-column align-items-center justify-content-center">
+      <div class="position-relative my-auto py-4" style="z-index: 1; max-width: 410px;">
+        <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold" style="background: rgba(245, 184, 46, 0.18); color: #FDE68A; border: 1px solid rgba(245, 184, 46, 0.35);">
+          Built for Malawian SMEs
+        </span>
+        <h2 class="h2 fw-extrabold text-white mb-3" style="font-weight: 800; line-height: 1.2; letter-spacing: -0.02em;">
+          {% block showcase_heading %}Know your daily cash, stock, and profit in seconds.{% endblock %}
+        </h2>
+        <p class="small mb-4" style="color: rgba(255, 255, 255, 0.84); line-height: 1.6;">
+          {% block showcase_subheading %}Track sales in MWK, catch low stock before you run out, and keep customer credit organized—from shop floor to phone.{% endblock %}
+        </p>
 
-              <!-- ==================== LOGO ==================== -->
-              <div class="d-flex justify-content-center py-4">
-                <a href="{% url 'home' %}" class="logo d-flex align-items-center w-auto" aria-label="ChumaFlow home">
-                  <svg width="40" height="40" viewBox="0 0 36 36" aria-hidden="true" class="me-2">
-                    <rect width="36" height="36" rx="10" fill="#12A5A0"/>
-                    <path d="M24.5 12A9 9 0 1 0 24.5 24" fill="none" stroke="#F5B82E" stroke-width="4" stroke-linecap="round"/>
-                    <path d="M13.5 19c1.6-2.4 3.2-2.4 4.8 0s3.2 2.4 4.8 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
-                  </svg>
-                  <span>ChumaFlow</span>
-                </a>
+        <!-- Mini Live-Style Preview Card -->
+        <div class="cf-showcase-preview">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+              <div class="small" style="color: rgba(255,255,255,0.72); font-size: 0.74rem;">TODAY'S CASHFLOW</div>
+              <div class="h5 fw-extrabold text-white mb-0 tabular-nums" style="font-weight: 800;">MK 485,000</div>
+            </div>
+            <span class="badge rounded-pill" style="background: rgba(34, 197, 94, 0.22); color: #BBF7D0;">
+              <i class="bi bi-arrow-up-short"></i>+18.4%
+            </span>
+          </div>
+
+          <div class="d-flex flex-column gap-2 small">
+            <div>
+              <div class="d-flex justify-content-between mb-1" style="font-size: 0.76rem; color: rgba(255,255,255,0.85);">
+                <span>Stock Health</span>
+                <span class="fw-bold">92%</span>
               </div>
-
-              <!-- ==================== CARD ==================== -->
-              <div class="card mb-3 w-100">
-                <div class="card-body">
-                  {% block auth_content %}{% endblock %}
-                </div>
-              </div>
-
-              <div class="credits">
-                Made by <a href="https://pritechmw.com/">Pritech ICT Solutions</a>
-              </div>
-
+              <div class="cf-showcase-bar"><span style="width: 92%;"></span></div>
+            </div>
+            <div class="d-flex justify-content-between pt-2 mt-1" style="border-top: 1px solid rgba(255,255,255,0.14); font-size: 0.78rem; color: rgba(255,255,255,0.82);">
+              <span><i class="bi bi-shield-check me-1 text-warning"></i>Role-based staff access</span>
+              <span><i class="bi bi-whatsapp me-1 text-warning"></i>WhatsApp & Email</span>
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
+      <div class="position-relative small" style="z-index: 1; color: rgba(255, 255, 255, 0.75);">
+        © {% now "Y" %} ChumaFlow • Crafted by <a href="https://pritechmw.com/" target="_blank" rel="noopener" class="text-white fw-semibold text-decoration-underline">Pritech ICT Solutions</a>
+      </div>
+    </aside>
+
+    <!-- ==================== RIGHT WORKSPACE ==================== -->
+    <div class="cf-auth-workspace">
+      <header class="cf-auth-topbar">
+        <!-- Mobile Brand Logo -->
+        <a href="{% url 'home' %}" class="cf-auth-brand d-lg-none" style="color: var(--text-heading);" aria-label="ChumaFlow home">
+          <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#12A5A0" />
+            <path d="M24.5 12A9 9 0 1 0 24.5 24" fill="none" stroke="#F5B82E" stroke-width="4" stroke-linecap="round" />
+            <path d="M13.5 19c1.6-2.4 3.2-2.4 4.8 0s3.2 2.4 4.8 0" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
+          </svg>
+          <span>ChumaFlow</span>
+        </a>
+
+        <!-- Theme Toggle -->
+        <button
+          type="button"
+          id="authThemeToggle"
+          class="cf-auth-theme-btn"
+          aria-label="Toggle color theme"
+          title="Toggle light/dark theme"
+        >
+          <i class="bi bi-moon-stars" id="authThemeIcon"></i>
+        </button>
+      </header>
+
+      <main class="cf-auth-main">
+        <div class="cf-auth-shell">
+          {% if messages %}
+            <div class="mb-3">
+              {% for message in messages %}
+                <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}info{% endif %} rounded-3 small mb-2 d-flex align-items-center gap-2" role="alert">
+                  <i class="bi bi-info-circle-fill"></i>
+                  <div>{{ message }}</div>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+
+          <div class="cf-auth-card">
+            {% block auth_content %}{% endblock %}
+          </div>
+
+          <footer class="cf-auth-footer d-lg-none">
+            Made by <a href="https://pritechmw.com/" target="_blank" rel="noopener">Pritech ICT Solutions</a>
+          </footer>
+        </div>
+      </main>
     </div>
-  </main>
 
-  <a href="#" class="back-to-top d-flex align-items-center justify-content-center">
-    <i class="bi bi-arrow-up-short"></i>
-  </a>
+  </div>
 
-  <!-- ==================== VENDOR JS (CDN) ==================== -->
-  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.45.0/dist/apexcharts.min.js"></script>
+  <!-- ==================== SCRIPTS ==================== -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/simple-datatables@7.1.0/dist/umd/simple-datatables.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/tinymce@6.8.3/tinymce.min.js"></script>
-
-  <!-- ==================== MAIN JS ==================== -->
   <script src="{% static 'js/app.js' %}"></script>
 
-  <!-- ==================== Show/hide password toggle ==================== -->
   <script>
-    document.addEventListener('DOMContentLoaded', function () {
-      document.querySelectorAll('input[type="password"]').forEach(function (input) {
-        if (input.closest('.password-toggle-group')) return;
+    (function () {
+      const root = document.documentElement;
+      const toggleBtn = document.getElementById("authThemeToggle");
+      const themeIcon = document.getElementById("authThemeIcon");
 
-        var wrapper = document.createElement('div');
-        wrapper.className = 'input-group password-toggle-group';
+      function syncThemeIcon() {
+        if (!themeIcon) return;
+        const isDark = root.getAttribute("data-theme") === "dark";
+        themeIcon.className = isDark ? "bi bi-sun" : "bi bi-moon-stars";
+      }
+
+      syncThemeIcon();
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener("click", function () {
+          const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          root.setAttribute("data-theme", next);
+          try {
+            localStorage.setItem("sme-theme", next);
+          } catch (e) {}
+          syncThemeIcon();
+        });
+      }
+
+      // Auto-wrap password inputs with inline show/hide eye toggle
+      document.querySelectorAll('input[type="password"]').forEach(function (input) {
+        if (input.closest(".password-toggle-group")) return;
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "input-group password-toggle-group";
         input.parentNode.insertBefore(wrapper, input);
         wrapper.appendChild(input);
 
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-outline-secondary';
-        btn.setAttribute('aria-label', 'Show password');
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cf-pw-toggle-btn";
+        btn.setAttribute("aria-label", "Show password");
         btn.innerHTML = '<i class="bi bi-eye"></i>';
         wrapper.appendChild(btn);
 
-        btn.addEventListener('click', function () {
-          var showing = input.type === 'text';
-          input.type = showing ? 'password' : 'text';
-          btn.innerHTML = showing ? '<i class="bi bi-eye"></i>' : '<i class="bi bi-eye-slash"></i>';
-          btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+        btn.addEventListener("click", function () {
+          const showing = input.type === "text";
+          input.type = showing ? "password" : "text";
+          btn.innerHTML = showing
+            ? '<i class="bi bi-eye"></i>'
+            : '<i class="bi bi-eye-slash"></i>';
+          btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
         });
       });
-    });
+    })();
   </script>
 
+  {% block extra_js %}{% endblock %}
 </body>
+
 </html>

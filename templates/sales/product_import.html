@@ -1,0 +1,108 @@
+{% extends "base/base.html" %}
+{% load money %}
+{% block title %}Import Products (CSV) — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h1 class="h4 fw-bold mb-0">Import Products</h1>
+      <span class="cf-pill neutral">Bulk CSV</span>
+    </div>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Upload a spreadsheet CSV to create or update products in bulk.
+    </p>
+  </div>
+
+  <div class="d-flex gap-2">
+    <a href="{% url 'product_export' %}" class="btn-cf-outline">
+      <i class="bi bi-file-earmark-spreadsheet"></i>
+      <span>Download Template CSV</span>
+    </a>
+    <a href="{% url 'inventory_list' %}" class="btn-cf-outline">
+      <i class="bi bi-arrow-left"></i>
+      <span>Inventory</span>
+    </a>
+  </div>
+</div>
+
+<!-- Step 1: Upload Form -->
+<div class="cf-card p-3 p-md-4 mb-4">
+  <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
+    {% csrf_token %}
+    <div class="col-md-7">
+      <label for="{{ form.file.id_for_label }}" class="form-label small fw-bold mb-1">
+        Select CSV File
+      </label>
+      <input type="file" name="file" id="{{ form.file.id_for_label }}" accept=".csv,text/csv" class="form-control" required />
+      {% for err in form.file.errors %}
+        <div class="text-danger small mt-1">{{ err }}</div>
+      {% endfor %}
+    </div>
+
+    <div class="col-md-5 d-flex flex-wrap gap-2">
+      <button type="submit" name="action" value="preview" class="btn-cf-outline flex-grow-1">
+        <i class="bi bi-eye"></i>
+        <span>Validate & Preview</span>
+      </button>
+      <button type="submit" name="action" value="commit" class="btn-cf-primary flex-grow-1">
+        <i class="bi bi-cloud-upload"></i>
+        <span>Import Now</span>
+      </button>
+    </div>
+  </form>
+</div>
+
+<!-- Validation Errors Panel -->
+{% if errors %}
+  <div class="cf-card p-3 p-md-4 mb-4" style="border-left: 4px solid #E5484D;">
+    <div class="d-flex align-items-center gap-2 mb-2 text-danger">
+      <i class="bi bi-exclamation-octagon-fill fs-5"></i>
+      <h2 class="h6 fw-bold mb-0 text-danger">Nothing imported — fix {{ errors|length }} issue{{ errors|length|pluralize }} and re-upload</h2>
+    </div>
+    <ul class="small mb-0 ps-3 d-flex flex-column gap-1">
+      {% for err in errors %}
+        <li>{{ err }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}
+
+<!-- Dry-Run Preview Table -->
+{% if rows %}
+  <div class="cf-card overflow-hidden">
+    <div class="p-3 p-md-4 border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="border-color: var(--border-subtle) !important;">
+      <div>
+        <h2 class="h6 fw-bold mb-0">Preview Ready ({{ row_count }} row{{ row_count|pluralize }})</h2>
+        <div class="small text-muted">All rows passed validation. Re-select your file and click <strong>Import Now</strong> to commit.</div>
+      </div>
+      <span class="cf-pill paid">Valid CSV</span>
+    </div>
+
+    <div class="table-responsive">
+      <table class="cf-table">
+        <thead>
+          <tr>
+            <th>SKU</th>
+            <th>Product Name</th>
+            <th class="text-end">Cost</th>
+            <th class="text-end">Price</th>
+            <th class="text-end">Stock</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows|slice:":25" %}
+            <tr>
+              <td data-label="SKU" class="tabular-nums text-muted">{{ r.sku|default:"—" }}</td>
+              <td data-label="Product" class="fw-bold" style="color: var(--text-heading);">{{ r.name }}</td>
+              <td data-label="Cost" class="text-end tabular-nums">{{ r.cost_price|default:"—" }}</td>
+              <td data-label="Price" class="text-end tabular-nums">{{ r.price }}</td>
+              <td data-label="Stock" class="text-end tabular-nums">{{ r.stock_quantity|default:0 }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
