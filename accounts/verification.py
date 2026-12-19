@@ -1,9 +1,10 @@
 """
-Contact verification (SRS ACCT-20 to 26): signed links by email or WhatsApp.
+Contact verification (SRS ACCT-20 to 26): signed links by email or WhatsApp, plus the other
+WhatsApp messages (reset link, sign-in code).
 
 A token carries the user, the channel and what it proves:
-  * email    -> the canonical email it was sent to (an old link stops working if the address changes)
-  * whatsapp -> the exact phone number it was sent to (it proves that number, never the email)
+  * email    -> the canonical email it was sent to (an old link dies if the address changes)
+  * whatsapp -> the exact phone number it was sent to (proves that number, never the email)
 Legacy tokens (no channel) prove nothing specific. Sends never raise: a failed send must not
 break signup. Throttling is done by the callers.
 """
@@ -67,8 +68,8 @@ def verify_token(token, max_age=VERIFICATION_MAX_AGE):
 
 
 def _absolute(url_name, **kwargs):
-    # BASE_URL, not the request host: there is no request for WhatsApp sends and the
-    # host behind a proxy would be internal.
+    # BASE_URL, not the request host: there is no request for WhatsApp sends and the host
+    # behind a proxy would be internal.
     return f"{getattr(settings, 'BASE_URL', '').rstrip('/')}{reverse(url_name, kwargs=kwargs)}"
 
 
@@ -124,8 +125,7 @@ def send_reset_email(user, url):
 # WhatsApp (Meta Cloud API)
 # =============================================================================
 # Meta only allows free text inside a 24-hour window. A first contact needs an approved
-# UTILITY template that takes the link as its one body parameter, so we try the
-# template first and fall back to plain text.
+# template with one body parameter, so we try the template first and fall back to plain text.
 
 def _post(phone_number_id, access_token, payload):
     url = f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{phone_number_id}/messages"
@@ -145,7 +145,8 @@ def _post(phone_number_id, access_token, payload):
         return response, None
 
 
-def _send_whatsapp(to, url, *, text, template_name):
+def _send_whatsapp(to, param, *, text, template_name, button_param=None):
+    """`param` is the one template body parameter (a link or a code). Falls back to plain text."""
     phone_number_id = getattr(settings, "WHATSAPP_PHONE_NUMBER_ID", None)
     access_token = getattr(settings, "WHATSAPP_ACCESS_TOKEN", None)
     if not (phone_number_id and access_token):
@@ -153,25 +154,24 @@ def _send_whatsapp(to, url, *, text, template_name):
         return False
 
     if template_name:
+        components = [{"type": "body", "parameters": [{"type": "text", "text": param}]}]
+        if button_param:                      # Meta authentication templates need the code on a copy button too
+            components.append({"type": "button", "sub_type": "url", "index": "0",
+                               "parameters": [{"type": "text", "text": button_param}]})
         response, _ = _post(phone_number_id, access_token, {
             "messaging_product": "whatsapp", "to": to, "type": "template",
-            "template": {
-                "name": template_name, "language": {"code": TEMPLATE_LANGUAGE},
-                "components": [{"type": "body", "parameters": [{"type": "text", "text": url}]}],
-            },
+            "template": {"name": template_name, "language": {"code": TEMPLATE_LANGUAGE}, "components": components},
         })
         if response is not None and response.status_code < 400:
             return True
 
     response, code = _post(phone_number_id, access_token, {
-        "messaging_product": "whatsapp", "to": to, "type": "text",
-        "text": {"preview_url": False, "body": text},
+        "messaging_product": "whatsapp", "to": to, "type": "text", "text": {"preview_url": False, "body": text},
     })
     if response is not None and response.status_code < 400:
         return True
     # Log the status and Meta's code only: the body can contain phone numbers.
-    logger.warning("WhatsApp send failed: HTTP %s, Meta code %s",
-                   getattr(response, "status_code", None), code)
+    logger.warning("WhatsApp send failed: HTTP %s, Meta code %s", getattr(response, "status_code", None), code)
     return False
 
 
@@ -197,6 +197,16 @@ def send_reset_whatsapp(phone, url):
         to_whatsapp(phone.number), url,
         text=f"ChumaFlow: choose a new password here:\n{url}\n\nExpires in 3 days.",
         template_name=getattr(settings, "WHATSAPP_RESET_TEMPLATE_NAME", ""),
+    )
+
+
+def send_login_code(phone, code):
+    """The one-time sign-in code (ACCT-18)."""
+    return _send_whatsapp(
+        to_whatsapp(phone.number), code,
+        text=f"ChumaFlow: your sign-in code is {code}. It expires in 10 minutes. Never share it.",
+        template_name=getattr(settings, "WHATSAPP_OTP_TEMPLATE_NAME", ""),
+        button_param=code if getattr(settings, "WHATSAPP_OTP_TEMPLATE_COPY_BUTTON", False) else None,
     )
 
 

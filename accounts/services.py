@@ -1,9 +1,7 @@
 """
 Account business rules. Views and forms stay thin and call these (SDD §2.2).
-
-Sections: usernames, phones and contact verification, invitations, team,
-security alerts, password reset.
-Every function raises ServiceError (safe to show to the user) on a rule violation.
+Sections: usernames, phones and contact verification, invitations, team, security alerts,
+password reset. Every rule violation raises ServiceError (safe to show to the user).
 """
 import logging
 import re
@@ -13,7 +11,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
@@ -25,18 +23,18 @@ from core.models import AuditAction
 from core.notifications import notify_user
 from subscriptions.services import check_limit, get_subscription
 
-from .email_normalization import normalize_email
-from .models import (
-    Invitation, Membership, NotificationPreference, PhoneNumber, Role, UserProfile,
-)
+from .models import Invitation, Membership, NotificationPreference, PhoneNumber, UserProfile
 from .phones import phone_variants, to_e164
 from .validators import USERNAME_MAX, USERNAME_MIN, validate_username
-from .verification import (
-    CHANNEL_EMAIL, CHANNEL_WHATSAPP, send_reset_email, send_reset_whatsapp,
-)
+from .verification import CHANNEL_EMAIL, CHANNEL_WHATSAPP, send_reset_email, send_reset_whatsapp
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+
+
+def normalize_email(email):
+    """Normalize an email address for consistent account matching."""
+    return (email or "").strip().casefold()
 
 
 class ServiceError(Exception):
@@ -74,8 +72,8 @@ def generate_username(base):
 
 def mark_phone_verified(phone):
     """
-    Prove a number. Refuses if another account already proved it; otherwise removes the
-    same UNVERIFIED claim from every other account (ACCT-23), so the number has one owner.
+    Prove a number. Refuses if another account already proved it; otherwise removes the same
+    UNVERIFIED claim from every other account (ACCT-23), so the number has one owner.
     """
     if PhoneNumber.objects.filter(number=phone.number, is_verified=True).exclude(pk=phone.pk).exists():
         raise ServiceError("This phone number is already confirmed on another account. Contact support.")
@@ -88,29 +86,28 @@ def mark_phone_verified(phone):
 @transaction.atomic
 def confirm_contact(token):
     """
-    Apply a verification link (accounts.verification.VerificationToken). Returns "email",
-    "phone" or "account" for the message. The rules:
-      * email link    -> proves the email address (if it is still the address on the account);
+    Apply a verification link. Returns "email", "phone" or "account".
+      * email link    -> proves the address; the DATABASE allows one proven owner per address;
       * WhatsApp link -> proves that exact phone number and NEVER the email;
       * either way the contact is confirmed, which lifts the soft gate.
     """
-    profile = UserProfile.objects.select_for_update().select_related("user").filter(user_id=token.user_id).first()
+    user = User.objects.select_for_update().filter(pk=token.user_id).first()
+    profile = getattr(user, "profile", None) if user else None
     if profile is None:
         raise ServiceError("That confirmation link isn't valid.")
-    user = profile.user
-    changed = set()
     kind = "account"
 
     if token.channel == CHANNEL_EMAIL:
         if token.email and token.email != user.email_normalized:
             raise ServiceError("That link was sent to an old email address. Request a new one from Settings.")
-        if UserProfile.objects.filter(
-            email_address_verified=True, user__email_normalized=user.email_normalized,
-        ).exclude(pk=profile.pk).exists():
-            raise ServiceError("This email address is already confirmed on another account. Contact support.")
-        if not profile.email_address_verified:
-            profile.email_address_verified = True
-            changed.add("email_address_verified")
+        if not user.email_address_verified:
+            user.email_address_verified = True
+            try:
+                with transaction.atomic():           # savepoint: a clash leaves the outer transaction usable
+                    user.save(update_fields=["email_address_verified"])
+            except IntegrityError:
+                user.email_address_verified = False
+                raise ServiceError("This email address is already confirmed on another account. Contact support.")
         kind = "email"
 
     elif token.channel == CHANNEL_WHATSAPP:
@@ -123,11 +120,9 @@ def confirm_contact(token):
         mark_phone_verified(phone)
         kind = "phone"
 
-    if not profile.email_verified:           # "contact confirmed" by any channel
+    if not profile.email_verified:
         profile.email_verified = True
-        changed.add("email_verified")
-    if changed:
-        profile.save(update_fields=list(changed))
+        profile.save(update_fields=["email_verified"])
 
     record(AuditAction.CONTACT_VERIFIED, actor=user, target=user,
            organization=user.memberships.values_list("organization_id", flat=True).first(),
@@ -151,8 +146,8 @@ def _is_member(organization, phone, email):
 @transaction.atomic
 def create_invitation(*, organization, role, invited_by, full_name, phone="", email=""):
     """
-    The only way to create an invitation (the Team page and onboarding both use it).
-    Pending invitations count as seats, so a Free owner cannot issue more than the plan allows.
+    The only way to create an invitation (the Team page and onboarding both use it). Pending
+    invitations count as seats, so a Free owner cannot issue more than the plan allows.
     """
     ok, message = check_limit(organization, "users")
     if not ok:
@@ -182,8 +177,7 @@ def create_invitation(*, organization, role, invited_by, full_name, phone="", em
         raise InvitationError("This person already has a pending invitation. Revoke it first to send a new one.")
 
     invitation = Invitation.objects.create(
-        organization=organization, role=role, invited_by=invited_by,
-        full_name=full_name, phone_number=e164, email=email,
+        organization=organization, role=role, invited_by=invited_by, full_name=full_name, phone_number=e164, email=email,
     )
     record(AuditAction.INVITATION_CREATED, actor=invited_by, organization=organization, target=invitation,
            summary=f"Invited {full_name} as {role.slug}", changes={"role": role.slug})
@@ -203,8 +197,8 @@ def revoke_invitation(invitation, *, by):
 @transaction.atomic
 def accept_invitation(token, *, existing_user=None, username="", password=""):
     """
-    Accept with a signed-in account (ACCT-61: one person, several businesses) or by creating
-    a new one. Locks the invitation, so two tabs cannot both use it. Returns (user, membership).
+    Accept with a signed-in account (ACCT-61: one person, several businesses) or by creating a
+    new one. Locks the invitation, so two tabs cannot both use it. Returns (user, membership).
     """
     invitation = (
         Invitation.objects.select_for_update().select_related("organization", "role").filter(token=token).first()
@@ -305,8 +299,8 @@ def send_security_alert(user, *, kind, detail=""):
 # =============================================================================
 # Password reset (ACCT-43, 44)
 # =============================================================================
-# One-time links using Django's signed token: it dies when the password changes and
-# after PASSWORD_RESET_TIMEOUT (3 days). A password is never shown on screen.
+# One-time links using Django's signed token: it dies when the password changes and after
+# PASSWORD_RESET_TIMEOUT (3 days). A password is never shown on screen.
 
 def make_reset_link(user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
@@ -325,10 +319,9 @@ def user_from_reset(uidb64, token):
 
 
 def send_reset_link(user):
-    """Send ONLY to a VERIFIED contact of this account (email first, then phone). Returns True if sent."""
+    """Send ONLY to a VERIFIED contact of this account (email first, then phone). True if sent."""
     url = make_reset_link(user)
-    profile = getattr(user, "profile", None)
-    if user.email and profile and profile.email_address_verified:
+    if user.email and user.email_address_verified:
         return send_reset_email(user, url)
     phone = user.phone_numbers.filter(is_verified=True).order_by("-is_primary").first()
     return bool(phone) and send_reset_whatsapp(phone, url)

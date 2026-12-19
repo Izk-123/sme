@@ -1,12 +1,10 @@
 """
 Sign in with a phone number, an email address or a username (SRS ACCT-10 to 12).
 
-One rule: find EVERY account the typed value could mean, then let the password
-decide. Phone and email logins prefer the account where that value is verified.
-Failures look identical and take about the same time whether or not an account
-exists (a dummy hash is computed when there are no candidates).
-
-Throttling lives here (not only in the form) so Django's admin login is covered too.
+One rule: find EVERY account the typed value could mean, then let the password decide. Phone
+and email logins prefer the account where that value is verified. Failures look identical and
+take about the same time whether or not an account exists (a dummy hash is computed when
+there are no candidates). Throttling lives here so Django's admin login is covered too.
 """
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
@@ -16,8 +14,12 @@ from django.db.models import Q
 from core.audit import client_ip
 
 from . import throttle
-from .email_normalization import normalize_email
 from .phones import phone_variants, to_e164
+
+
+def normalize_email(value):
+    """Normalize an email identifier for matching against stored normalized values."""
+    return (value or "").strip().casefold()
 
 
 class IdentifierBackend(ModelBackend):
@@ -40,13 +42,11 @@ class IdentifierBackend(ModelBackend):
             query |= Q(phone_numbers__number__in=variants)
 
         users = list(
-            User.objects.filter(query).distinct()
-            .select_related("profile").prefetch_related("phone_numbers")[: cls.MAX_CANDIDATES]
+            User.objects.filter(query).distinct().prefetch_related("phone_numbers")[: cls.MAX_CANDIDATES]
         )
 
         def score(user):
-            profile = getattr(user, "profile", None)
-            if normalized and user.email_normalized == normalized and profile and profile.email_address_verified:
+            if normalized and user.email_normalized == normalized and user.email_address_verified:
                 return 1
             if variants and any(p.is_verified and p.number in variants for p in user.phone_numbers.all()):
                 return 1

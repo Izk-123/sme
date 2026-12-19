@@ -20,16 +20,13 @@ def to_e164(raw):
 
 
 def to_whatsapp(raw):
-    """'265881234567' (E.164 without the plus), the form the WhatsApp Cloud API expects."""
+    """'265881234567' (E.164 without the plus): the form the WhatsApp Cloud API expects."""
     e164 = to_e164(raw)
     return e164[1:] if e164 else None
 
 
 def phone_variants(raw):
-    """
-    Every form a number may be stored in. Lookups use this until
-    `manage.py accounts_data_check --apply` has normalised the old rows.
-    """
+    """Every form a number may be stored in. Lookups use this until old rows are normalised."""
     raw = (raw or "").strip()
     e164 = to_e164(raw)
     if not e164:

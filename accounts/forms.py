@@ -16,7 +16,7 @@ from core.forms import BootstrapFormMixin
 from core.models import AuditAction
 from organizations.models import Organization
 
-from . import throttle
+from . import services, throttle
 from .email_normalization import normalize_email
 from .models import (
     EmployeeProfile, IdentityDocument, Membership, NotificationPreference, PhoneNumber,
@@ -41,8 +41,8 @@ def _check_image(image, label):
 
 def _phone_for_form(raw, *, exclude_user=None):
     """
-    Validate a typed number: Malawi mobile, and not CONFIRMED on another account.
-    An unconfirmed claim never blocks (ACCT-07): proof wins. Returns E.164.
+    Validate a typed number: a Malawi mobile, not CONFIRMED on another account. An unconfirmed
+    claim never blocks (ACCT-07): proof wins. Returns E.164.
     """
     e164 = to_e164(raw)
     if e164 is None:
@@ -51,10 +51,15 @@ def _phone_for_form(raw, *, exclude_user=None):
     if exclude_user is not None:
         taken = taken.exclude(user=exclude_user)
     if taken.exists():
-        raise forms.ValidationError(
-            "This number is already confirmed on another account. Sign in there, or contact support."
-        )
+        raise forms.ValidationError("This number is already confirmed on another account. Sign in there, or contact support.")
     return e164
+
+
+def _email_proven_elsewhere(email, exclude_pk=None):
+    query = User.objects.filter(email_address_verified=True).filter(
+        Q(email_normalized=normalize_email(email)) | Q(email__iexact=email)
+    )
+    return query.exclude(pk=exclude_pk).exists() if exclude_pk else query.exists()
 
 
 # =============================================================================
@@ -63,7 +68,7 @@ def _phone_for_form(raw, *, exclude_user=None):
 
 class LoginForm(BootstrapFormMixin, AuthenticationForm):
     """
-    One box for phone, email or username (ACCT-10). Wrong password, missing account and
+    One box for phone, email or username (ACCT-10). Wrong password, missing account and a
     switched-off account all give the SAME message (ACCT-12). Attempts are limited per
     identifier and per address (ACCT-13); the backend does the counting.
     """
@@ -108,10 +113,6 @@ class PasswordResetRequestForm(BootstrapFormMixin, forms.Form):
     identifier = forms.CharField(max_length=254, label="Phone, email or username")
 
 
-# =============================================================================
-# WIDGETS
-# =============================================================================
-
 class ProfilePhotoWidget(forms.ClearableFileInput):
     """Drag-and-drop photo dropzone. Markup only: behaviour is in static/js/app.js (cf-photo-drop)."""
 
@@ -132,10 +133,9 @@ class ProfilePhotoWidget(forms.ClearableFileInput):
 
 class SignupForm(BootstrapFormMixin, UserCreationForm):
     """
-    Creates the user, profile, business and owner membership in one step (ACCT-01, 02).
-    The chosen channel decides which contact is required. A signup is refused only when
-    the phone or email is already PROVEN elsewhere, so nobody can lock out a real owner
-    by typing their number first (ACCT-07).
+    Creates the user, profile, business and owner membership in one step (ACCT-01, 02). The chosen
+    channel decides which contact is required. A signup is refused only when the phone or email is
+    already PROVEN elsewhere, so nobody can lock out a real owner by typing their number first (ACCT-07).
     """
 
     first_name = forms.CharField(max_length=150, label="First name")
@@ -185,9 +185,7 @@ class SignupForm(BootstrapFormMixin, UserCreationForm):
 
     def clean_email(self):
         email = self.cleaned_data.get("email", "").strip()
-        if email and User.objects.filter(
-            profile__email_address_verified=True,
-        ).filter(Q(email_normalized=normalize_email(email)) | Q(email__iexact=email)).exists():
+        if email and _email_proven_elsewhere(email):
             raise forms.ValidationError(
                 "This email address is already confirmed on another account. Sign in instead, or "
                 "contact support on WhatsApp if it is yours and you can't reach that account."
@@ -281,13 +279,19 @@ class CompleteSignupForm(BootstrapFormMixin, forms.Form):
 class ProfileForm(BootstrapFormMixin, forms.ModelForm):
     """
     The "Edit profile" tab: UserProfile plus the user's email and primary phone.
-      * A different EMAIL address clears the proofs (a case or Gmail-dot change does not).
-      * A different primary PHONE clears that number's verified status (done by PhoneNumber.save).
+      * Changing or removing the EMAIL, or changing the primary PHONE, needs your current
+        password (ACCT-25). Google-only accounts have no password and are exempt.
+      * A different email address clears the proof (User.save does it); a case or Gmail-dot change doesn't.
+      * A different primary phone clears that number's verified status (PhoneNumber.save does it).
       * Only the field NAMES that changed are written to the audit log, never the values.
     """
 
     email = forms.EmailField(required=False)
     phone_number = forms.CharField(max_length=20, required=False, label="Primary phone")
+    current_password = forms.CharField(
+        required=False, widget=forms.PasswordInput(render_value=False), label="Current password",
+        help_text="Needed only when you change your email or primary phone.",
+    )
 
     class Meta:
         model = UserProfile
@@ -309,15 +313,32 @@ class ProfileForm(BootstrapFormMixin, forms.ModelForm):
 
     def clean_email(self):
         email = self.cleaned_data.get("email", "").strip()
-        if email and User.objects.filter(
-            profile__email_address_verified=True,
-        ).filter(Q(email_normalized=normalize_email(email)) | Q(email__iexact=email)).exclude(pk=self.user.pk).exists():
+        if email and _email_proven_elsewhere(email, exclude_pk=self.user.pk):
             raise forms.ValidationError("This email address is already confirmed on another account.")
         return email
 
     def clean_phone_number(self):
         raw = self.cleaned_data.get("phone_number", "").strip()
         return _phone_for_form(raw, exclude_user=self.user) if raw else ""
+
+    def _contact_changes(self):
+        """Names of the contact fields this submission would change."""
+        changes = []
+        if normalize_email(self.cleaned_data.get("email", "")) != self.user.email_normalized:
+            changes.append("email")
+        number = self.cleaned_data.get("phone_number", "")
+        primary = self.user.phone_numbers.filter(is_primary=True).first()
+        if number and (primary is None or primary.number != number):
+            changes.append("phone")
+        return changes
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.user is not None and not self.errors and self._contact_changes():
+            # Re-authentication protects a hijacked session from taking over the contact details.
+            if self.user.has_usable_password() and not self.user.check_password(cleaned.get("current_password") or ""):
+                self.add_error("current_password", "Enter your current password to change your email or phone.")
+        return cleaned
 
     @transaction.atomic
     def save(self, commit=True):
@@ -330,13 +351,12 @@ class ProfileForm(BootstrapFormMixin, forms.ModelForm):
         if new_email != self.user.email:
             address_changed = normalize_email(new_email) != self.user.email_normalized
             self.user.email = new_email
-            self.user.save(update_fields=["email"])
+            self.user.save(update_fields=["email"])           # clears the proof if the address really changed
             if address_changed:
                 changed.append("email")
-                # A new address is unproven. The contact stays confirmed only if a phone is.
-                profile.email_address_verified = False
+                # The contact stays confirmed only if a phone is.
                 profile.email_verified = self.user.phone_numbers.filter(is_verified=True).exists()
-                profile.save(update_fields=["email_address_verified", "email_verified"])
+                profile.save(update_fields=["email_verified"])
 
         number = self.cleaned_data.get("phone_number")
         if number:
@@ -434,9 +454,9 @@ class NotificationPreferenceForm(BootstrapFormMixin, forms.ModelForm):
 
 class InviteEmployeeForm(BootstrapFormMixin, forms.Form):
     """
-    Name, contact and role for a new team member. The plan limit and duplicate checks are
-    in accounts.services.create_invitation(), shared with onboarding. An existing ChumaFlow
-    account is allowed: the invitee can accept with it (ACCT-61).
+    Name, contact and role for a new team member. The plan limit and duplicate checks are in
+    services.create_invitation(), shared with onboarding. An existing ChumaFlow account is
+    allowed: the invitee can accept with it (ACCT-61).
     """
 
     full_name = forms.CharField(max_length=200)
@@ -527,7 +547,6 @@ class TeamMemberForm(BootstrapFormMixin, forms.Form):
 
     @transaction.atomic
     def save(self, *, changed_by):
-        from . import services
         user = self.membership.user
         profile, _ = UserProfile.objects.get_or_create(user=user)
         profile.first_name, profile.last_name = self.cleaned_data["first_name"], self.cleaned_data["last_name"]

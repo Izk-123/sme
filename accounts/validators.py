@@ -8,7 +8,6 @@ USERNAME_MIN, USERNAME_MAX = 3, 30
 _ALLOWED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _PHONE_LIKE = re.compile(r"^\+?[\d\s\-().]+$")     # digits and phone punctuation only
 
-# Names that would confuse people, support, or our own URLs.
 RESERVED_USERNAMES = frozenset({
     "admin", "administrator", "root", "support", "help", "staff", "system", "owner",
     "chumaflow", "pritech", "api", "login", "logout", "signup", "null", "undefined",

@@ -1,13 +1,15 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.db import IntegrityError, transaction
 from unfold.admin import ModelAdmin, TabularInline
 
 from core.audit import record
 from core.models import AuditAction
 
 from .models import (
-    AttendanceRecord, EmployeeProfile, EmployeeRequest, ExpenseRequest, IdentityDocument, Invitation,
-    Membership, NotificationPreference, PhoneNumber, Role, Task, User, UserPreference, UserProfile,
+    AttendanceRecord, DeletionRequest, EmployeeProfile, EmployeeRequest, ExpenseRequest, IdentityDocument,
+    Invitation, Membership, NotificationPreference, PhoneNumber, Role, Task, User, UserDevice,
+    UserPreference, UserProfile,
 )
 
 
@@ -18,10 +20,8 @@ from .models import (
 class UserProfileInline(TabularInline):
     model = UserProfile
     extra = 0
-    fields = ("first_name", "middle_name", "last_name", "preferred_name",
-              "email_verified", "email_address_verified", "preferred_verification_channel")
-    # Proof flags change only through verification or the logged support actions below.
-    readonly_fields = ("email_verified", "email_address_verified")
+    fields = ("first_name", "middle_name", "last_name", "preferred_name", "email_verified", "preferred_verification_channel")
+    readonly_fields = ("email_verified",)       # changes only through verification or the logged support actions
 
 
 class PhoneNumberInline(TabularInline):
@@ -50,49 +50,70 @@ class MembershipInline(TabularInline):
 
 
 # =============================================================================
-# User
+# User, with the logged support actions
 # =============================================================================
 
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin, ModelAdmin):
-    list_display = ("username", "email", "email_verified_column", "is_staff", "is_active", "must_change_password")
-    list_filter = ("is_staff", "is_active")
+    list_display = ("username", "email", "email_address_verified", "is_staff", "is_active", "must_change_password")
+    list_filter = ("is_staff", "is_active", "email_address_verified")
     search_fields = ("username", "email", "email_normalized")
-    readonly_fields = ("email_normalized",)
+    readonly_fields = ("email_normalized", "email_address_verified")
     inlines = [UserProfileInline, PhoneNumberInline, IdentityDocumentInline, MembershipInline]
-    fieldsets = DjangoUserAdmin.fieldsets + (("Account", {"fields": ("must_change_password", "email_normalized")}),)
+    fieldsets = DjangoUserAdmin.fieldsets + (
+        ("Account", {"fields": ("must_change_password", "email_normalized", "email_address_verified")}),
+    )
+    actions = ["mark_email_address_verified", "clear_email_address_verified"]
 
-    @admin.display(description="Email proven", boolean=True)
-    def email_verified_column(self, obj):
-        """True when the ADDRESS is proven (email link), not just the contact confirmed."""
-        profile = getattr(obj, "profile", None)
-        return bool(profile and profile.email_address_verified)
+    def _apply(self, request, queryset, *, proven, note):
+        """Each account changed is logged in Django's admin history AND the audit log (queryset.update() records neither)."""
+        changed = 0
+        for user in queryset.select_related("profile"):
+            if user.email_address_verified == proven or (proven and not user.email_normalized):
+                continue
+            user.email_address_verified = proven
+            try:
+                with transaction.atomic():
+                    user.save(update_fields=["email_address_verified"])
+            except IntegrityError:
+                self.message_user(request, f"{user.username}: that address is already proven on another account.", level="error")
+                continue
+            profile = getattr(user, "profile", None)
+            if proven and profile and not profile.email_verified:
+                profile.email_verified = True            # a support-verified address also lifts the gate
+                profile.save(update_fields=["email_verified"])
+            self.log_change(request, user, f"Support: {note}")
+            record(AuditAction.SUPPORT_ACTION, request=request, target=user,
+                   organization=user.memberships.values_list("organization_id", flat=True).first(),
+                   summary=f"Support: {note} for {user.username}", changes={"flag": "email_address_verified", "to": proven})
+            changed += 1
+        return changed
 
+    @admin.action(description="✓ Mark email address as verified (support, after an identity check)")
+    def mark_email_address_verified(self, request, queryset):
+        n = self._apply(request, queryset, proven=True, note="email address marked as verified")
+        self.message_user(request, f"Marked {n} account(s) as verified. Recorded in the audit log.")
 
-# =============================================================================
-# UserProfile and the logged support actions
-# =============================================================================
+    @admin.action(description="✗ Clear email address verification (debugging only)")
+    def clear_email_address_verified(self, request, queryset):
+        n = self._apply(request, queryset, proven=False, note="email address verification cleared")
+        self.message_user(request, f"Cleared {n} account(s). Recorded in the audit log.")
+
 
 @admin.register(UserProfile)
 class UserProfileAdmin(ModelAdmin):
-    list_display = ("user", "display_name_column", "email_verified", "email_address_verified", "preferred_verification_channel")
-    list_filter = ("email_verified", "email_address_verified", "preferred_verification_channel", "country")
+    list_display = ("user", "display_name_column", "email_verified", "preferred_verification_channel")
+    list_filter = ("email_verified", "preferred_verification_channel", "country")
     search_fields = ("user__username", "user__email", "first_name", "last_name", "preferred_name")
     autocomplete_fields = ("user",)
     readonly_fields = ("created_at", "updated_at")
-    actions = ["mark_email_address_verified", "clear_email_address_verified"]
-
     fieldsets = (
         ("Identity", {"fields": ("user", "first_name", "middle_name", "last_name", "preferred_name",
                                  "date_of_birth", "gender", "profile_photo")}),
         ("Contact", {"fields": ("address", "city", "district", "country")}),
         ("Verification", {
-            "fields": ("email_verified", "email_address_verified", "preferred_verification_channel"),
-            "description": (
-                "<strong>email_verified</strong>: the contact was confirmed by any channel (lifts the soft gate).<br>"
-                "<strong>email_address_verified</strong>: the EMAIL ADDRESS was proven by an email link. "
-                "Required for Google linking. WhatsApp never sets it."
-            ),
+            "fields": ("email_verified", "preferred_verification_channel"),
+            "description": "email_verified: the contact was confirmed by any channel. Proof of the email ADDRESS is on the User (support action there).",
         }),
         ("Timestamps", {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
     )
@@ -100,39 +121,6 @@ class UserProfileAdmin(ModelAdmin):
     @admin.display(description="Name")
     def display_name_column(self, obj):
         return obj.display_name
-
-    # ---- Support actions. Each profile changed is logged in Django's admin history AND
-    # ---- in the ChumaFlow audit log (queryset.update() records neither).
-
-    def _apply(self, request, queryset, *, proven, note):
-        changed = 0
-        for profile in queryset.select_related("user"):
-            if profile.email_address_verified == proven and (not proven or profile.email_verified):
-                continue
-            profile.email_address_verified = proven
-            fields = ["email_address_verified"]
-            if proven and not profile.email_verified:
-                profile.email_verified = True        # a support-verified address also lifts the gate
-                fields.append("email_verified")
-            profile.save(update_fields=fields)
-
-            self.log_change(request, profile, f"Support: {note}")
-            record(AuditAction.SUPPORT_ACTION, request=request, target=profile.user,
-                   organization=profile.user.memberships.values_list("organization_id", flat=True).first(),
-                   summary=f"Support: {note} for {profile.user.username}",
-                   changes={"flag": "email_address_verified", "to": proven})
-            changed += 1
-        return changed
-
-    @admin.action(description="✓ Mark email address as verified (support, after an identity check)")
-    def mark_email_address_verified(self, request, queryset):
-        n = self._apply(request, queryset, proven=True, note="email address marked as verified")
-        self.message_user(request, f"Marked {n} profile(s) as verified. Recorded in the audit log.")
-
-    @admin.action(description="✗ Clear email address verification (debugging only)")
-    def clear_email_address_verified(self, request, queryset):
-        n = self._apply(request, queryset, proven=False, note="email address verification cleared")
-        self.message_user(request, f"Cleared {n} profile(s). Recorded in the audit log.")
 
 
 # =============================================================================
@@ -169,6 +157,32 @@ class InvitationAdmin(ModelAdmin):
     list_display = ("full_name", "organization", "role", "status", "created_at", "expires_at")
     list_filter = ("organization", "status")
     readonly_fields = ("token", "accepted_by", "accepted_at")
+
+
+# =============================================================================
+# Devices and deletion requests (read-only)
+# =============================================================================
+
+@admin.register(UserDevice)
+class UserDeviceAdmin(ModelAdmin):
+    list_display = ("user", "label", "ip_address", "created_at", "last_seen_at")
+    search_fields = ("user__username", "label")
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(DeletionRequest)
+class DeletionRequestAdmin(ModelAdmin):
+    list_display = ("username_snapshot", "status", "close_business", "requested_at", "execute_after", "completed_at")
+    list_filter = ("status", "close_business")
+    readonly_fields = [f.name for f in DeletionRequest._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 # =============================================================================

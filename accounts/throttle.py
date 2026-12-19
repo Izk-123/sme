@@ -1,9 +1,7 @@
 """
 Cache-based rate limits (SRS ACCT-13). Redis in production, so every worker shares counters.
-
-  * Sign-in: 5 failures per identifier and 30 per address in 15 minutes (settings override).
-  * allow(): a generic counter for resends, signups and reset requests.
-Fixed windows: a counter starts at the first hit and expires `window` seconds later.
+Sign-in: 5 failures per identifier and 30 per address in 15 minutes (settings override).
+allow(): a generic counter for resends, signups, codes and reset requests. Fixed windows.
 """
 import hashlib
 import time
@@ -28,7 +26,6 @@ def _count(scope, ident):
 
 
 def _wait(scope, ident, window):
-    """Seconds until this counter's window ends."""
     started = cache.get(_key(scope, ident) + ":t")
     if started is None:
         return 1
@@ -49,7 +46,7 @@ def _hit(scope, ident, window):
 
 
 def allow(scope, ident, limit, window):
-    """Count one action and say whether it is still within `limit` per `window` seconds."""
+    """Count one action; True while within `limit` per `window` seconds."""
     return _hit(scope, ident, window) <= limit
 
 

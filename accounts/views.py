@@ -1,8 +1,7 @@
 """
-Accounts HTTP layer. Business rules live in accounts.services; these views only collect
-input, call a service and choose the next page.
+Accounts HTTP layer. Business rules live in accounts.services; these views collect input,
+call a service and choose the next page.
 
-Design rules:
   * request.organization / request.membership come from CurrentMembershipMiddleware.
   * Access is declared with core.permissions (required_permission), never role lists.
   * login() always names its backend: two backends are configured, so a bare login() raises.
@@ -25,20 +24,17 @@ from django.views.generic import CreateView, ListView, RedirectView
 from core.audit import client_ip, record
 from core.models import AuditAction
 from core.permissions import (
-    OrganizationMixin, Perm, PermissionRequiredMixin, SubscriptionWriteRequiredMixin,
-    permissions_for_role,
+    OrganizationMixin, Perm, PermissionRequiredMixin, SubscriptionWriteRequiredMixin, permissions_for_role,
 )
 
-from . import services, throttle
+from . import devices, services, throttle
 from .forms import (
     AcceptInvitationForm, CompleteSignupForm, IdentityDocumentForm, InviteEmployeeForm, LoginForm,
     NotificationPreferenceForm, PasswordResetRequestForm, PhoneNumberForm, ProfileForm, SignupForm,
     StyledPasswordChangeForm, StyledSetPasswordForm, TeamMemberForm, UserPreferenceForm,
 )
-from .models import Invitation, Membership, NotificationPreference, User, UserPreference, UserProfile
-from .verification import (
-    CHANNEL_EMAIL, CHANNEL_WHATSAPP, read_token, send_verification, send_verification_email,
-)
+from .models import Invitation, Membership, NotificationPreference, UserPreference, UserProfile
+from .verification import CHANNEL_EMAIL, CHANNEL_WHATSAPP, read_token, send_verification, send_verification_email
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +84,8 @@ class SignupView(CreateView):
 
 class VerifyEmailView(View):
     """
-    Public: the link from either channel. services.confirm_contact() decides what it proves.
-    An email link proves the email address; a WhatsApp link proves that phone number only.
+    Public: the link from either channel. services.confirm_contact() decides what it proves:
+    an email link proves the email address; a WhatsApp link proves that phone number only.
     """
 
     def get(self, request, token):
@@ -107,7 +103,7 @@ class VerifyEmailView(View):
             kind = services.confirm_contact(data)
         except services.ServiceError as error:
             messages.error(request, str(error))
-            return redirect("login" if not request.user.is_authenticated else "settings")
+            return redirect("settings" if request.user.is_authenticated else "login")
 
         messages.success(request, {"email": "Email confirmed.", "phone": "Phone confirmed."}.get(kind, "Account confirmed."))
         if not request.user.is_authenticated:
@@ -121,9 +117,9 @@ class VerifyEmailView(View):
 
 class ResendVerificationEmailView(LoginRequiredMixin, View):
     """
-    POST from Settings. `?force=email` or `?force=whatsapp` overrides the stored preference
-    (so a WhatsApp user can still prove their email, which Google linking needs).
-    Throttled: one send a minute and ten a day per user.
+    POST from Settings. `?force=email` or `?force=whatsapp` overrides the stored preference (so a
+    WhatsApp user can still prove their email, which Google linking needs). Throttled: one send
+    a minute and ten a day per user.
     """
 
     def post(self, request):
@@ -131,7 +127,7 @@ class ResendVerificationEmailView(LoginRequiredMixin, View):
         settings_url = f"{reverse('settings')}#security"
 
         phone = request.user.phone_numbers.filter(is_primary=True).first()
-        if profile.email_verified and profile.email_address_verified and (phone is None or phone.is_verified):
+        if profile.email_verified and request.user.email_address_verified and (phone is None or phone.is_verified):
             messages.info(request, "Everything is already confirmed.")
             return redirect(settings_url)
 
@@ -183,8 +179,8 @@ class BusinessLoginView(LoginView):
 
 class ChangePasswordView(LoginRequiredMixin, PasswordChangeView):
     """
-    Change your own password (also where must_change_password sends you). Django keeps this
-    session signed in and signs every OTHER device out, because the session hash changes.
+    Change your own password (also where must_change_password sends you). This session stays
+    signed in; every OTHER device is signed out (ACCT-17).
     """
 
     form_class = StyledPasswordChangeForm
@@ -192,11 +188,13 @@ class ChangePasswordView(LoginRequiredMixin, PasswordChangeView):
     success_url = reverse_lazy("home")
 
     def form_valid(self, form):
-        response = super().form_valid(form)
+        response = super().form_valid(form)          # rotates this session's auth hash
         user = self.request.user
         if user.must_change_password:
             user.must_change_password = False
             user.save(update_fields=["must_change_password"])
+        devices.register_device(self.request, user)
+        devices.sign_out_other_devices(user, keep_key=self.request.session.session_key)
         record(AuditAction.PASSWORD_CHANGED, request=self.request, target=user, summary=f"{user.username} changed their password")
         services.send_security_alert(user, kind="password_changed")
         messages.success(self.request, "Password changed. Other devices were signed out.")
@@ -248,6 +246,7 @@ class PasswordResetConfirmView(View):
         if user.must_change_password:
             user.must_change_password = False
             user.save(update_fields=["must_change_password"])
+        devices.sign_out_all_devices(user)            # a reset ends every existing session
         record(AuditAction.PASSWORD_CHANGED, request=request, actor=user, target=user,
                organization=user.memberships.values_list("organization_id", flat=True).first(),
                summary=f"{user.username} set a new password with a reset link")
@@ -378,12 +377,11 @@ class TeamMixin(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin):
 
     required_permission = Perm.TEAM_MANAGE
 
-    def get_member(self, pk, *, allow_owner=False):
-        membership = get_object_or_404(
+    def get_member(self, pk):
+        return get_object_or_404(
             Membership.objects.select_related("user", "role", "user__profile"),
             pk=pk, organization=self.request.organization,
         )
-        return membership
 
 
 class TeamListView(TeamMixin, ListView):
@@ -400,7 +398,9 @@ class TeamListView(TeamMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["pending_invitations"] = Invitation.objects.pending().filter(organization=self.request.organization).select_related("role")
+        context["pending_invitations"] = (
+            Invitation.objects.pending().filter(organization=self.request.organization).select_related("role")
+        )
         return context
 
 
@@ -454,13 +454,15 @@ class RevokeInvitationView(TeamMixin, View):
 
 
 class TeamMemberEditView(TeamMixin, View):
-    """Edit a team member's details and role. Owners can't be edited here."""
+    """Edit a team member's details and role. Owners (and yourself) can't be edited here."""
 
     template_name = "accounts/team_member_edit.html"
 
     def _load(self, pk):
         membership = self.get_member(pk)
-        return membership if membership.role.slug != "owner" and membership.user_id != self.request.user.pk else None
+        if membership.role.slug == "owner" or membership.user_id == self.request.user.pk:
+            return None
+        return membership
 
     def get(self, request, pk):
         membership = self._load(pk)
@@ -501,8 +503,8 @@ class ToggleEmployeeActiveView(TeamMixin, View):
 
 class ResetAccessView(TeamMixin, SubscriptionWriteRequiredMixin, View):
     """
-    Issue a one-time reset link for a team member (ACCT-44). The owner passes it on; the
-    employee chooses their own password. A password is never generated or shown.
+    Issue a one-time reset link for a team member (ACCT-44). The owner passes it on; the employee
+    chooses their own password. A password is never generated or shown.
     """
 
     def post(self, request, pk):
@@ -536,8 +538,8 @@ class AcceptInvitationView(View):
     """
     The single-use link an owner shares. Two ways to accept (ACCT-61):
       * signed in      -> "Join with my account" adds a membership to the existing user;
-      * not signed in  -> choose a username and password (validated) to create an account,
-                          or sign in first (the page links to login with ?next=).
+      * not signed in  -> choose a username and password (validated) to create an account, or
+                          sign in first (the page links to login with ?next=).
     """
 
     template_name = "accounts/accept_invitation.html"

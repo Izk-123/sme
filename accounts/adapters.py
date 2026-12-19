@@ -1,10 +1,9 @@
 """
 django-allauth adapters.
-
   * ChumaFlowAccountAdapter closes allauth's own signup (ours is /signup/) and routes logins.
   * ChumaFlowSocialAdapter re-opens signup for Google and applies the linking rule (ACCT-30):
-    a Google identity links to an existing account ONLY when that account's EMAIL was proven
-    by an email link. A WhatsApp-verified phone proves the phone, not the inbox.
+    a Google identity links to an existing account ONLY when that account's EMAIL was proven by
+    an email link. A WhatsApp-verified phone proves the phone, not the inbox.
 """
 import logging
 
@@ -14,6 +13,7 @@ from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.conf import settings as django_settings
 from django.contrib import messages
 from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -21,11 +21,14 @@ from django.urls import reverse
 from core.audit import record
 from core.models import AuditAction
 
-from .email_normalization import normalize_email
 from .models import User, UserProfile
 from .services import generate_username
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_email(email):
+    return (email or "").strip().casefold()
 
 
 class ChumaFlowAccountAdapter(DefaultAccountAdapter):
@@ -48,15 +51,14 @@ class ChumaFlowSocialAdapter(DefaultSocialAccountAdapter):
         if not google_email or not any(getattr(ea, "verified", False) for ea in sociallogin.email_addresses):
             return                                         # nothing trustworthy to link on
 
-        candidates = list(
-            User.objects.filter(Q(email_normalized=normalize_email(google_email)) | Q(email__iexact=google_email))
-            .select_related("profile")
-        )
+        candidates = list(User.objects.filter(
+            Q(email_normalized=normalize_email(google_email)) | Q(email__iexact=google_email)
+        ))
         if not candidates:
             return                                         # a fresh signup
 
         # Two accounts may CLAIM one address; only a proven one may be linked. Prefer it.
-        proven = [u for u in candidates if getattr(getattr(u, "profile", None), "email_address_verified", False)]
+        proven = [u for u in candidates if u.email_address_verified]
         if not proven:
             messages.warning(
                 request,
@@ -81,7 +83,7 @@ class ChumaFlowSocialAdapter(DefaultSocialAccountAdapter):
         return user.username
 
     def save_user(self, request, sociallogin, form=None):
-        """Top up the new profile from Google. Google proved the email, so both flags are set."""
+        """Top up the new profile from Google. Google proved the email, so the proof is set."""
         user = super().save_user(request, sociallogin, form)
         profile, _ = UserProfile.objects.get_or_create(user=user)
 
@@ -90,13 +92,19 @@ class ChumaFlowSocialAdapter(DefaultSocialAccountAdapter):
             if not getattr(profile, field) and getattr(user, field):
                 setattr(profile, field, getattr(user, field))
                 changed.append(field)
-        for flag in ("email_verified", "email_address_verified"):
-            if not getattr(profile, flag):
-                setattr(profile, flag, True)
-                changed.append(flag)
+        if not profile.email_verified:
+            profile.email_verified = True
+            changed.append("email_verified")
         if changed:
             profile.save(update_fields=changed)
 
+        if not user.email_address_verified and user.email:
+            user.email_address_verified = True
+            try:
+                with transaction.atomic():               # the database may refuse if a race gave it away
+                    user.save(update_fields=["email_address_verified"])
+            except IntegrityError:
+                user.email_address_verified = False
         if user.must_change_password:
             user.must_change_password = False
             user.save(update_fields=["must_change_password"])
