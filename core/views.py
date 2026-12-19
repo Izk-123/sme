@@ -1,14 +1,16 @@
 """
-Core views: dashboard, menus, first-login guidance, onboarding wizard, activity
-log, notification settings and the public landing page.
+Core views: dashboard, menus, first-login guidance, onboarding wizard, the activity log and the
+public landing page.
 
 Design notes
 ------------
 - One source of truth for money: KPIs delegate to reports.finance.
-- One source of truth for access: core.permissions. Navigation links and the
-  financial cards are derived from the permission map, never from role lists.
-- Onboarding is owner-only (org.configure), validates the step, redirects after
-  every POST (post/redirect/get), and checks plan limits before inviting staff.
+- One source of truth for access: core.permissions. Navigation links and the financial cards are
+  derived from the permission map, never from role lists.
+- Onboarding is owner-only (org.configure), validates the step, redirects after every POST
+  (post/redirect/get), and invites staff through accounts.services.create_invitation, the same
+  code path as the Team page (plan limit, duplicate checks and audit included).
+- Notification SETTINGS live in accounts (Settings > Notifications), not here.
 """
 import re
 from datetime import datetime, timedelta
@@ -22,21 +24,21 @@ from django.db.models import F, Q, Sum
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils import timezone
-from django.views.generic import ListView, TemplateView, UpdateView, View
+from django.views.generic import ListView, TemplateView, View
 
-from accounts.models import Invitation, Role, UserPreference
+from accounts import services as account_services
+from accounts.models import Role, UserPreference
+from accounts.phones import to_e164
 from customers.models import Customer
 from organizations.models import Organization
 from reports import finance
 from sales.models import Product, Sale, SaleItem
 from subscriptions.models import SubscriptionPlan
-from subscriptions.services import check_limit
 
-from .forms import NotificationSettingsForm
 from .getting_started import build_checklist
-from .models import AuditAction, AuditLog, NotificationSetting
+from .models import AuditAction, AuditLog
 from .permissions import (
     OrganizationMixin,
     Perm,
@@ -51,8 +53,8 @@ User = get_user_model()
 # Constants & helpers
 # =============================================================================
 
-# (url name, label, permission). The dashboard shows an item only if the user's
-# role holds the permission, so adding a role or permission never touches this list.
+# (url name, label, permission). The dashboard shows an item only if the user's role holds the
+# permission, so adding a role or permission never touches this list.
 NAV_ITEMS = [
     ("record_sale", "Record Sale", Perm.SALES_RECORD),
     ("receive_stock", "Receive Stock", Perm.INVENTORY_RECEIVE),
@@ -69,6 +71,10 @@ NAV_ITEMS = [
     ("customer_list", "Customers", Perm.CUSTOMERS_VIEW),
     ("customer_add", "Add Customer", Perm.CUSTOMERS_ADD),
     ("team_list", "Manage Team", Perm.TEAM_MANAGE),
+    ("team_requests", "Staff Requests", Perm.SELF_SERVICE_REVIEW),
+    ("task_assign", "Assign Task", Perm.TASKS_ASSIGN),
+    ("team_attendance", "Attendance", Perm.ATTENDANCE_MANAGE),
+    ("self_service", "My Work", Perm.SELF_SERVICE_USE),
     ("subscription_detail", "Subscription", Perm.BILLING_MANAGE),
     ("audit_log", "Activity Log", Perm.AUDIT_VIEW),
 ]
@@ -99,15 +105,9 @@ def _parse_date(value):
 
 
 def _clean_phone(raw: str) -> str:
-    """Trim to the column size and normalise like Organization.clean() does."""
+    """Business phone: trimmed to the column size and stored as +265... when it is a Malawi mobile."""
     raw = (raw or "").strip()[:20]
-    if not raw:
-        return ""
-    try:
-        from accounts.verification import normalize_malawi_phone
-    except ImportError:
-        return raw
-    return normalize_malawi_phone(raw) or raw
+    return (to_e164(raw) or raw) if raw else ""
 
 
 def _build_sales_trend(org, end_date, days: int = 7) -> list[float]:
@@ -123,53 +123,6 @@ def _build_sales_trend(org, end_date, days: int = 7) -> list[float]:
     )
     by_day = {r["day"]: r["day_total"] for r in rows}
     return [float(by_day.get(start + timedelta(days=i)) or 0) for i in range(days)]
-
-
-def _build_stock_health(org, limit: int = 5) -> tuple[list[dict], int]:
-    """
-    Build dynamic stock health items for the dashboard card.
-
-    Uses `low_stock_threshold` as the reference baseline (treating 2.5x the
-    threshold as a full 100% shelf bar) and classifies each product as
-    `low`, `medium`, or `healthy`.
-    """
-    products = (
-        Product.objects
-        .filter(organization=org)
-        .exclude(product_type="service")
-        .select_related("unit")
-        .order_by("stock_quantity", "name")[:limit]
-    )
-
-    items: list[dict] = []
-    percentages: list[int] = []
-
-    for product in products:
-        qty = max(int(product.stock_quantity or 0), 0)
-        threshold = max(int(product.low_stock_threshold or 0), 1)
-        full_shelf_qty = threshold * 2.5
-        pct = round(min(100, max(0, (qty / full_shelf_qty) * 100)))
-
-        if qty <= (product.low_stock_threshold or 0):
-            state = "low"
-        elif pct < 55:
-            state = "medium"
-        else:
-            state = "healthy"
-
-        unit_label = product.unit.symbol if product.unit else "units"
-        items.append({
-            "id": product.pk,
-            "name": product.name,
-            "qty": qty,
-            "unit": unit_label,
-            "pct": pct,
-            "state": state,
-        })
-        percentages.append(pct)
-
-    avg_pct = round(sum(percentages) / len(percentages)) if percentages else 100
-    return items, avg_pct
 
 
 # =============================================================================
@@ -192,13 +145,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # Superusers / accounts without a business: clean view, no onboarding flags burned.
         if not org:
             context.update({
-                "links": links_for(perms),
-                "role": role,
-                "products_missing_cost": 0,
-                "show_financials": False,
-                "show_welcome": False,
-                "stock_health": [],
-                "avg_stock_health": 100,
+                "links": links_for(perms), "role": role,
+                "products_missing_cost": 0, "show_financials": False, "show_welcome": False,
             })
             return context
 
@@ -239,11 +187,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             .order_by("stock_quantity")[:5]
         )
         recent_sales = (
-            Sale.objects.filter(organization=org)
-            .select_related("customer")
-            .order_by("-created_at")[:5]
+            Sale.objects.filter(organization=org).select_related("customer").order_by("-created_at")[:5]
         )
-        stock_health, avg_stock_health = _build_stock_health(org, limit=5)
 
         # First-login welcome modal and the owner's getting-started checklist.
         pref, _ = UserPreference.objects.get_or_create(user=request.user)
@@ -261,8 +206,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             "top_products": top_products,
             "low_stock_products": low_stock_products,
             "recent_sales": recent_sales,
-            "stock_health": stock_health,
-            "avg_stock_health": avg_stock_health,
             "customer_count": customer_count,
             "products_missing_cost": products_missing_cost,
             "links": links_for(perms),
@@ -352,13 +295,13 @@ class GetStartedActionView(LoginRequiredMixin, View):
 
 
 # =============================================================================
-# Activity log (ADM-03) and notification settings (ENG-09)
+# Activity log (ADM-03)
 # =============================================================================
 
 class AuditLogListView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, ListView):
     """
-    The business's activity log, newest first. Filters: ?action=, ?user=<id>,
-    ?from=YYYY-MM-DD, ?to=YYYY-MM-DD, ?q=text. Read-only.
+    The business's activity log, newest first. Filters: ?action=, ?user=<id>, ?from=YYYY-MM-DD,
+    ?to=YYYY-MM-DD, ?q=text. Read-only.
     """
 
     required_permission = Perm.AUDIT_VIEW
@@ -368,11 +311,7 @@ class AuditLogListView(LoginRequiredMixin, PermissionRequiredMixin, Organization
 
     def get_queryset(self):
         get = self.request.GET
-        qs = (
-            AuditLog.objects
-            .filter(organization=self.get_organization())
-            .select_related("actor")
-        )
+        qs = AuditLog.objects.filter(organization=self.get_organization()).select_related("actor")
         if get.get("action") in AuditAction.values:
             qs = qs.filter(action=get["action"])
         if (get.get("user") or "").isdigit():
@@ -393,34 +332,9 @@ class AuditLogListView(LoginRequiredMixin, PermissionRequiredMixin, Organization
         context = super().get_context_data(**kwargs)
         get = self.request.GET
         context["actions"] = AuditAction.choices
-        context["members"] = (
-            User.objects.filter(memberships__organization=self.get_organization()).distinct()
-        )
+        context["members"] = User.objects.filter(memberships__organization=self.get_organization()).distinct()
         context["filters"] = {k: get.get(k, "") for k in ("action", "user", "from", "to", "q")}
         return context
-
-
-class NotificationSettingsView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, UpdateView):
-    """The user's own notification choices for this business. Works in read-only mode too."""
-
-    required_permission = Perm.NOTIFICATIONS_MANAGE
-    form_class = NotificationSettingsForm
-    template_name = "core/notification_settings.html"
-    success_url = reverse_lazy("notification_settings")
-
-    def get_object(self, queryset=None):
-        return NotificationSetting.for_user(self.request.user, self.get_organization())
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        subscription = getattr(self.request, "subscription", None)
-        # Email summaries are a paid-plan channel; the template can say so.
-        context["email_available"] = bool(subscription and not subscription.plan.is_free)
-        return context
-
-    def form_valid(self, form):
-        messages.success(self.request, "Notification settings saved.")
-        return super().form_valid(form)
 
 
 # =============================================================================
@@ -441,12 +355,12 @@ class OnboardingWizardView(LoginRequiredMixin, PermissionRequiredMixin, Organiza
 
 class OnboardingStepView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, View):
     """
-    Steps: 1 business type, 2 size, 3 modules, 4 optional team invite,
-    5 location and currency, 6 completion.
+    Steps: 1 business type, 2 size, 3 modules, 4 optional team invite, 5 location and currency,
+    6 completion.
 
-    POST always redirects to the next step, so a refresh cannot resubmit a form
-    or create a second invitation. Intentionally has no write-lock mixin, so a
-    read-only business can still finish setup.
+    POST always redirects to the next step, so a refresh cannot resubmit a form or create a
+    second invitation. Intentionally has no write-lock mixin, so a read-only business can still
+    finish setup.
     """
 
     required_permission = Perm.ORG_CONFIGURE
@@ -515,15 +429,13 @@ class OnboardingStepView(LoginRequiredMixin, PermissionRequiredMixin, Organizati
 
     @staticmethod
     def _handle_optional_invite(request, org) -> None:
-        """Create a staff invitation if name and role are given and the plan allows another user."""
+        """
+        Invite a first team member. Uses the same service as the Team page, so the plan limit
+        (pending invitations count as seats), duplicate checks and the audit entry are identical.
+        """
         full_name = request.POST.get("full_name", "").strip()[:200]
         role_slug = request.POST.get("role", "").strip()
         if not (full_name and role_slug):
-            return
-
-        ok, message = check_limit(org, "users")
-        if not ok:
-            messages.warning(request, message)
             return
 
         role = (
@@ -532,16 +444,21 @@ class OnboardingStepView(LoginRequiredMixin, PermissionRequiredMixin, Organizati
             .exclude(slug="owner")
             .first()
         )
-        if not role:
+        if role is None:
             return
 
-        invitation = Invitation.objects.create(
-            organization=org, role=role, invited_by=request.user, full_name=full_name,
-            phone_number=_clean_phone(request.POST.get("phone_number")),
-        )
-        base_url = getattr(dj_settings, "BASE_URL", "").rstrip("/")
-        invite_path = reverse("accept_invitation", kwargs={"token": invitation.token})
-        request.session["onboarding_invite_link"] = f"{base_url}{invite_path}"
+        try:
+            invitation = account_services.create_invitation(
+                organization=org, role=role, invited_by=request.user, full_name=full_name,
+                phone=request.POST.get("phone_number", "").strip(),
+                email=request.POST.get("email", "").strip(),
+            )
+        except account_services.InvitationError as error:
+            messages.warning(request, str(error))
+            return
+
+        path = reverse("accept_invitation", kwargs={"token": invitation.token})
+        request.session["onboarding_invite_link"] = f"{dj_settings.BASE_URL.rstrip('/')}{path}"
 
 
 # =============================================================================
@@ -560,9 +477,7 @@ class LandingPageView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["plans"] = (
-            SubscriptionPlan.objects.filter(is_active=True).order_by("sort_order", "price_monthly")
-        )
+        context["plans"] = SubscriptionPlan.objects.filter(is_active=True).order_by("sort_order", "price_monthly")
         context.update(cache.get_or_set(
             LANDING_STATS_CACHE_KEY, self._compute_stats, timeout=LANDING_STATS_TIMEOUT,
         ))

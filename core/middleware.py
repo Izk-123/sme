@@ -2,8 +2,12 @@
 Request-scoped middleware for ChumaFlow. Order in settings.MIDDLEWARE matters:
 
     AuthenticationMiddleware                         (Django)
+    django_otp.middleware.OTPMiddleware              (staff two-factor)
+    AccountMiddleware                                (allauth)
     core.middleware.CurrentMembershipMiddleware
-    core.middleware.AuditContextMiddleware           (new)
+    core.middleware.AuditContextMiddleware
+    accounts.middleware.DeviceSessionMiddleware
+    accounts.middleware.StaffConsoleMiddleware
     subscriptions.middleware.SubscriptionMiddleware
     core.middleware.ForcePasswordChangeMiddleware
     core.middleware.EmailVerificationMiddleware
@@ -12,8 +16,8 @@ Rules:
   * Never touch request.user before AuthenticationMiddleware has run.
   * Never block a URL the user needs to unblock themselves.
   * Prefer redirecting to a safe page over 403.
-  * Resolve URL names with django.urls.resolve(): request.resolver_match is NOT
-    populated during the middleware request phase.
+  * Resolve URL names with django.urls.resolve(): request.resolver_match is NOT populated
+    during the middleware request phase.
 """
 from django.conf import settings
 from django.shortcuts import redirect
@@ -37,11 +41,12 @@ def _resolved_url_name(request) -> str | None:
 class CurrentMembershipMiddleware:
     """
     Resolve which business the user is acting as and attach request.membership /
-    request.organization. The first active membership wins until a business
-    switcher exists; session key 'active_membership_id' is reserved for it.
+    request.organization. The first active membership wins until a business switcher exists;
+    session key 'active_membership_id' is reserved for it (AcceptInvitationView sets it when
+    someone joins a second business).
 
-    The subscription and its plan are loaded in the same query, so
-    SubscriptionMiddleware adds no extra query per request.
+    The subscription and its plan are loaded in the same query, so SubscriptionMiddleware adds
+    no extra query per request.
     """
 
     SESSION_KEY = "active_membership_id"
@@ -69,8 +74,7 @@ class CurrentMembershipMiddleware:
 
             if membership is None:
                 membership = (
-                    user.memberships.filter(is_active=True)
-                    .select_related(*self.RELATED).first()
+                    user.memberships.filter(is_active=True).select_related(*self.RELATED).first()
                 )
                 if membership is not None:
                     request.session[self.SESSION_KEY] = membership.pk
@@ -87,9 +91,9 @@ class CurrentMembershipMiddleware:
 
 class AuditContextMiddleware:
     """
-    Remembers who is acting, from where, for which business, for the duration of
-    the request, so signal handlers can write audit entries (core/audit_signals.py)
-    without a request argument. Must run after CurrentMembershipMiddleware.
+    Remembers who is acting, from where, for which business, for the duration of the request, so
+    signal handlers can write audit entries (core/audit_signals.py) without a request argument.
+    Must run after CurrentMembershipMiddleware.
     """
 
     def __init__(self, get_response):
@@ -112,17 +116,19 @@ class AuditContextMiddleware:
 
 class ForcePasswordChangeMiddleware:
     """
-    If must_change_password is set, every request outside the allow-list goes to
-    the change-password page. Path-prefix based: the allow-list is infrastructure.
-    The admin prefix follows settings.ADMIN_URL.
+    If must_change_password is set, every request outside the allow-list goes to the
+    change-password page. Path-prefix based: the allow-list is infrastructure.
+      * The admin prefix follows settings.ADMIN_URL.
+      * /staff/2fa is allowed so a staff member can finish two-factor first; without it, the
+        password page and the two-factor page would send them back and forth forever.
     """
 
     def __init__(self, get_response):
         self.get_response = get_response
         self.exempt = (
-            "/change-password", "/logout",
+            "/change-password", "/logout", "/password-reset",
             "/" + getattr(settings, "ADMIN_URL", "admin/").strip("/"),
-            "/static", "/media", "/invite", "/verify-email",
+            "/static", "/media", "/invite", "/verify-email", "/staff/2fa",
         )
 
     def __call__(self, request):
@@ -138,16 +144,20 @@ class ForcePasswordChangeMiddleware:
 
 
 # =============================================================================
-# 4. EmailVerificationMiddleware (SOFT GATE, SRS ACC-02)
+# 4. EmailVerificationMiddleware (SOFT GATE, SRS ACC-02 / ACCT-25)
 # =============================================================================
 
 class EmailVerificationMiddleware:
     """
-    Verification never blocks a user from starting. Only risky actions are gated:
-    inviting staff, subscription checkout, and exports. For everything else an
+    Verification never blocks a user from starting. Only risky actions are gated: inviting staff,
+    subscription checkout, and anything that takes data out (exports). For everything else an
     unverified user passes and request.needs_verification drives a gentle banner.
 
-    Skipped for anonymous users, staff users, and accounts with no email.
+    "Verified" means the contact was confirmed by EITHER channel (UserProfile.email_verified), so
+    someone who confirmed their phone on WhatsApp is not held back.
+
+    Skipped for anonymous users, staff users, and accounts with no email (phone-only accounts
+    have nothing to verify).
     """
 
     GATED_URL_NAMES = {
@@ -157,6 +167,8 @@ class EmailVerificationMiddleware:
         "export_profit_loss_pdf",
         "export_profit_loss_excel",
         "product_export",
+        "export_business_data",     # all business data as a ZIP
+        "export_my_data",           # a person's own data
     }
 
     def __init__(self, get_response):

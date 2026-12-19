@@ -1,28 +1,25 @@
 """
-Access control (SRS ACC-06): ONE named-permission map instead of per-view role lists.
+Access control (SRS ACC-06, ACCT-64): ONE named-permission map instead of per-view role lists.
 
-  * Permissions are named "area.action" (e.g. "sales.record") and listed in
-    Perm / CATALOGUE below.
-  * ROLE_PERMISSIONS says what each role may do. It is the ONLY place roles
-    are defined. Owners get everything, including permissions added later.
+  * Permissions are named "area.action" (e.g. "sales.record") and listed in Perm / CATALOGUE.
+  * ROLE_PERMISSIONS says what each role may do. It is the ONLY place roles are defined. Owners
+    get everything, including permissions added later.
   * A view declares what it needs:
 
-        class RecordSaleView(LoginRequiredMixin, PermissionRequiredMixin,
-                             OrganizationMixin, TemplateView):
-            required_permission = Perm.SALES_RECORD
+        class RecordSaleView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationMixin, TemplateView):
+            required_permission = Perm.SALES_RECORD        # a tuple means "any of these"
 
-    A tuple means "any of these".
-  * Templates: {% if "sales.record" in role_perms %} (see context_processors).
-  * A role slug that is not in the map (e.g. a custom business role) has NO
-    permissions: deny by default. Add it to ROLE_PERMISSIONS to grant access.
-  * A typo in required_permission raises ImproperlyConfigured instead of
-    silently locking everyone out.
+  * Templates: {% if "sales.record" in role_perms %} (see context_processors.permissions_processor).
+  * A role slug that is not in the map (e.g. a custom business role) has NO permissions: deny
+    by default. Add it to ROLE_PERMISSIONS to grant access.
+  * A typo in required_permission raises ImproperlyConfigured instead of silently locking
+    everyone out.
 
-RoleRequiredMixin (allowed_roles) still works, so views can be migrated one
-at a time. New code should use PermissionRequiredMixin.
+RoleRequiredMixin (allowed_roles) still works so views can be migrated one at a time. New code
+should use PermissionRequiredMixin.
 
-Every redirect is HTMX-aware: for an HTMX request we answer HX-Redirect so the
-browser navigates, instead of swapping a whole page into a small target.
+Every redirect is HTMX-aware: for an HTMX request we answer HX-Redirect so the browser navigates
+instead of swapping a whole page into a small target.
 """
 import logging
 
@@ -76,8 +73,13 @@ class Perm:
     TEAM_MANAGE = "team.manage"
     ORG_CONFIGURE = "org.configure"            # onboarding wizard and business settings
     AUDIT_VIEW = "audit.view"
-    NOTIFICATIONS_MANAGE = "notifications.manage"
     SUMMARY_RECEIVE = "summary.receive"        # gets the daily summary (NOT-03)
+    DATA_EXPORT_ALL = "data.export_all"        # download all business data (ACCT-92)
+
+    SELF_SERVICE_USE = "selfservice.use"       # My work: own tasks, claims, requests, attendance (ACCT-70..72)
+    SELF_SERVICE_REVIEW = "selfservice.review" # approve or reject staff claims and requests (ACCT-73)
+    TASKS_ASSIGN = "tasks.assign"
+    ATTENDANCE_MANAGE = "attendance.manage"
 
 
 CATALOGUE = {
@@ -107,8 +109,12 @@ CATALOGUE = {
     Perm.TEAM_MANAGE: "Invite staff, change roles, switch staff off.",
     Perm.ORG_CONFIGURE: "Change business settings and run onboarding.",
     Perm.AUDIT_VIEW: "Read the activity log.",
-    Perm.NOTIFICATIONS_MANAGE: "Change your notification settings.",
     Perm.SUMMARY_RECEIVE: "Receive the daily summary.",
+    Perm.DATA_EXPORT_ALL: "Download all business data.",
+    Perm.SELF_SERVICE_USE: "Use My work: own tasks, claims, requests and attendance.",
+    Perm.SELF_SERVICE_REVIEW: "Approve or reject staff claims and requests.",
+    Perm.TASKS_ASSIGN: "Assign tasks to team members.",
+    Perm.ATTENDANCE_MANAGE: "Record daily attendance.",
 }
 
 ALL_PERMISSIONS = frozenset(CATALOGUE)
@@ -116,9 +122,7 @@ ALL_PERMISSIONS = frozenset(CATALOGUE)
 # Fail loudly at start-up if a Perm constant was added without a description.
 _declared = {value for name, value in vars(Perm).items() if name.isupper()}
 if _declared != set(CATALOGUE):
-    raise ImproperlyConfigured(
-        f"Perm and CATALOGUE differ: {sorted(_declared ^ set(CATALOGUE))}"
-    )
+    raise ImproperlyConfigured(f"Perm and CATALOGUE differ: {sorted(_declared ^ set(CATALOGUE))}")
 
 
 # =============================================================================
@@ -136,17 +140,20 @@ ROLE_PERMISSIONS = {
         Perm.EXPENSES_VIEW, Perm.EXPENSES_RECORD, Perm.EXPENSES_VOID,
         Perm.REPORTS_VIEW, Perm.REPORTS_EXPORT, Perm.REPORTS_INVENTORY,
         Perm.FINANCE_VIEW,
+        Perm.SELF_SERVICE_USE,
     }),
 
     "cashier": frozenset({
         Perm.SALES_VIEW, Perm.SALES_RECORD,
         Perm.CUSTOMERS_ADD,                     # add a credit customer at the counter
+        Perm.SELF_SERVICE_USE,
     }),
 
     "stock_clerk": frozenset({
         Perm.INVENTORY_VIEW, Perm.INVENTORY_MANAGE, Perm.INVENTORY_RECEIVE,
         Perm.INVENTORY_ADJUST, Perm.INVENTORY_IMPORT, Perm.INVENTORY_EXPORT,
         Perm.REPORTS_INVENTORY,
+        Perm.SELF_SERVICE_USE,
     }),
 }
 
@@ -157,7 +164,7 @@ def permissions_for_role(role_slug):
 
 
 def roles_with(permission):
-    """Role slugs that hold `permission` (used to pick who gets the daily summary)."""
+    """Role slugs that hold `permission` (used to pick who gets the daily summary or staff requests)."""
     return [slug for slug, granted in ROLE_PERMISSIONS.items() if permission in granted]
 
 
@@ -276,8 +283,8 @@ class RoleRequiredMixin:
 
 class OrganizationMixin:
     """
-    Exposes the current business via get_organization() and makes sure one was
-    resolved (a superuser from createsuperuser has no Membership).
+    Exposes the current business via get_organization() and makes sure one was resolved (a
+    superuser from createsuperuser has no Membership).
     """
 
     def get_organization(self):
@@ -299,10 +306,9 @@ class OrganizationMixin:
 
 class SubscriptionWriteRequiredMixin:
     """
-    Read-only mode: blocks writes (anything but GET/HEAD/OPTIONS) when the
-    subscription is Restricted or Cancelled. Viewing and exporting stay open.
-    Only someone who can manage billing is sent to the subscription page;
-    everyone else gets one clear message and goes to the dashboard.
+    Read-only mode: blocks writes (anything but GET/HEAD/OPTIONS) when the subscription is
+    Restricted or Cancelled. Viewing and exporting stay open. Only someone who can manage billing
+    is sent to the subscription page; everyone else gets one clear message and goes to the dashboard.
     """
 
     subscription_blocked_redirect = "subscription_detail"
