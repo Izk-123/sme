@@ -1,10 +1,13 @@
 """
-Subscription rules (SRS SUB-01 to SUB-08). Views, middleware, signals, the
-payments app and the billing job all go through here, so feature gating stays
-`has_feature("barcode")` and the lifecycle exists in exactly one place.
+Subscription rules (SRS SUB-01 to SUB-08). Views, middleware, signals, the payments app and the
+billing job all go through here, so feature gating stays `has_feature("barcode")` and the
+lifecycle exists in exactly one place.
 
-Sections: lookup -> taste -> lifecycle -> limits -> pricing -> applying payments
--> reminders.
+Sections: lookup -> taste -> lifecycle -> limits -> pricing -> applying payments -> reminders.
+
+Audit note: changes the PLATFORM makes (a taste ending, a lazy lifecycle step) set
+`_audit_system = True` on the instance before saving, so core.audit_signals does not blame
+whoever's request happened to trigger them.
 """
 import logging
 from datetime import timedelta
@@ -45,17 +48,15 @@ def _free_plan():
 def owner_of(organization):
     """The active owner's User, or None."""
     membership = (
-        organization.memberships
-        .filter(role__slug="owner", is_active=True)
-        .select_related("user").first()
+        organization.memberships.filter(role__slug="owner", is_active=True).select_related("user").first()
     )
     return membership.user if membership else None
 
 
 def start_initial_subscription(organization):
     """
-    Every new business starts on FREE (SUB-03). The taste starts later, on the
-    first sale (SUB-04), unless TASTE_TRIGGER="signup".
+    Every new business starts on FREE (SUB-03). The taste starts later, on the first sale
+    (SUB-04), unless TASTE_TRIGGER="signup".
     """
     subscription, _ = Subscription.objects.get_or_create(
         organization=organization,
@@ -92,9 +93,9 @@ def has_feature(organization, feature_name):
 
 def start_taste(organization_id):
     """
-    Start the one-time Business taste. Safe to call on every sale: a business
-    that already used its taste (the common case) costs a single query.
-    Returns the Subscription if a taste started, else None.
+    Start the one-time Business taste. Safe to call on every sale: a business that already used
+    its taste (the common case) costs a single query. Returns the Subscription if a taste
+    started, else None.
     """
     with transaction.atomic():
         sub = (
@@ -116,7 +117,7 @@ def start_taste(organization_id):
         sub.trial_end = timezone.now() + timedelta(days=conf.taste_days())
         sub.current_period_end = None
         sub.grace_end = None
-        sub._audit_system = True
+        sub._audit_system = True            # the platform started it, not the cashier who made the sale
         sub.save(update_fields=[
             "plan", "status", "taste_used", "trial_end",
             "current_period_end", "grace_end", "updated_at",
@@ -159,8 +160,8 @@ def _advance(sub, now):
 
     if (sub.status == S.ACTIVE and not sub.plan.is_free
             and sub.current_period_end and now >= sub.current_period_end):
-        # Anchor grace to when the period ENDED, not to when someone next
-        # visited, so a quiet account can't collect free time.
+        # Anchor grace to when the period ENDED, not to when someone next visited, so a quiet
+        # account can't collect free time.
         sub.grace_end = sub.current_period_end + timedelta(days=conf.grace_days())
         sub.status = S.GRACE
         return "grace"
@@ -173,8 +174,8 @@ def _advance(sub, now):
 
 def refresh_subscription(subscription):
     """
-    Advance the lifecycle if dates have passed. Locks the row so two requests
-    can't both transition (and both notify). Returns True if anything changed.
+    Advance the lifecycle if dates have passed. Locks the row so two requests can't both
+    transition (and both notify). Returns True if anything changed.
     """
     now = timezone.now()
     if not _is_due(subscription, now):
@@ -192,7 +193,7 @@ def refresh_subscription(subscription):
                 break
             events.append(event)
         if events:
-            locked._audit_system = True
+            locked._audit_system = True    # a date passing is the platform's doing, not the visitor's
             locked.save(update_fields=[
                 "plan", "status", "grace_end", "current_period_end", "updated_at",
             ])
@@ -206,8 +207,8 @@ def refresh_subscription(subscription):
 
 def reactivate_if_within_limits(organization):
     """
-    A read-only FREE business becomes active again once its usage fits the
-    plan (SDD §5.6). Called from the subscription page and the daily job.
+    A read-only FREE business becomes active again once its usage fits the plan (SDD §5.6).
+    Called from the subscription page and the daily job.
     """
     sub = get_subscription(organization)
     if sub.status == S.RESTRICTED and sub.plan.is_free and can_downgrade_to(organization, sub.plan)[0]:
@@ -221,7 +222,7 @@ def reactivate_if_within_limits(organization):
 @transaction.atomic
 def switch_to_free(organization):
     """Move to the Free plan. The caller checks can_downgrade_to() first."""
-    sub = Subscription.objects.select_for_update().get(pk=get_subscription(organization).pk)
+    sub = Subscription.objects.select_for_update(of=("self",)).get(pk=get_subscription(organization).pk)
     sub.plan = _free_plan()
     sub.status = S.ACTIVE
     sub.current_period_end = timezone.now() + FAR_FUTURE
@@ -245,8 +246,8 @@ def _notify(subscription, event):
         texts = {
             "taste_started": (
                 "Your Business taste has started",
-                f"You have {conf.taste_days()} days of the Business plan. Pay before it ends "
-                f"to keep it.", "info", "/subscriptions/upgrade/"),
+                f"You have {conf.taste_days()} days of the Business plan. Pay before it ends to keep it.",
+                "info", "/subscriptions/upgrade/"),
             "taste_ended_free": (
                 "Your Business taste has ended",
                 f"{org} is now on the Free plan. Upgrade any time to get Business back.",
@@ -271,7 +272,7 @@ def _notify(subscription, event):
 
 
 # =============================================================================
-# Limits (SUB-03)
+# Limits (SUB-03, ACCT-65)
 # =============================================================================
 
 # resource -> (plan field, label)
@@ -282,12 +283,20 @@ RESOURCES = {
 }
 
 
-def usage_count(organization, resource):
+def usage_count(organization, resource, include_pending=True):
+    """
+    How much of a resource the business uses.
+
+    For "users", PENDING invitations count as seats by default (include_pending=True), so an owner
+    cannot issue more invitations than the plan allows. Downgrade and "over the limit" checks pass
+    include_pending=False: an unused invitation is not a person, and accepting it re-checks the
+    limit anyway.
+    """
     if resource == "users":
-        return (
-            organization.memberships.filter(is_active=True).count()
-            + organization.invitations.pending().count()
-        )
+        count = organization.memberships.filter(is_active=True).count()
+        if include_pending:
+            count += organization.invitations.pending().count()
+        return count
     if resource == "products":
         return organization.products.count()
     if resource == "transactions":
@@ -299,8 +308,8 @@ def usage_count(organization, resource):
 
 def check_limit(organization, resource, adding=1):
     """
-    May this business add `adding` more of `resource`? Returns (ok, message).
-    Views call this BEFORE creating records and show the message as an upgrade prompt.
+    May this business add `adding` more of `resource`? Returns (ok, message). Views call this
+    BEFORE creating records and show the message as an upgrade prompt.
     """
     sub = get_subscription(organization)
     field, label = RESOURCES[resource]
@@ -309,31 +318,27 @@ def check_limit(organization, resource, adding=1):
         return True, ""
     if usage_count(organization, resource) + adding <= limit:
         return True, ""
-    return False, (
-        f"Your {sub.plan.name} plan allows {limit} {label}. Upgrade your plan to add more."
-    )
+    return False, f"Your {sub.plan.name} plan allows {limit} {label}. Upgrade your plan to add more."
 
 
 def usage_summary(organization):
-    """For the subscription page: [{label, count, limit (None = unlimited), percent}]."""
+    """For the subscription page: [{resource, label, count, limit (None = unlimited), percent}]."""
     plan = get_subscription(organization).plan
     rows = []
     for resource, (field, label) in RESOURCES.items():
         limit, count = plan.get_limit(field), usage_count(organization, resource)
-        rows.append({
-            "resource": resource, "label": label, "count": count, "limit": limit,
-            "percent": None if limit is None else min(int(count * 100 / limit), 100) if limit else 100,
-        })
+        percent = None if limit is None else min(int(count * 100 / limit), 100)
+        rows.append({"resource": resource, "label": label, "count": count, "limit": limit, "percent": percent})
     return rows
 
 
 def check_usage_limits(organization):
-    """Limits currently EXCEEDED (old shape: field, label, count, limit)."""
+    """Limits currently EXCEEDED (field, label, count, limit). Pending invitations are not counted."""
     plan = get_subscription(organization).plan
     out = []
     for resource, (field, label) in RESOURCES.items():
         limit = plan.get_limit(field)
-        count = usage_count(organization, resource)
+        count = usage_count(organization, resource, include_pending=False)
         if limit is not None and count > limit:
             out.append({"field": field, "label": label, "count": count, "limit": limit})
     return out
@@ -345,7 +350,7 @@ def can_downgrade_to(organization, new_plan):
     for resource in ("users", "products"):
         field, label = RESOURCES[resource]
         limit = new_plan.get_limit(field)
-        count = usage_count(organization, resource)
+        count = usage_count(organization, resource, include_pending=False)
         if limit is not None and count > limit:
             reasons.append(f"You have {count} {label} - {new_plan.name} allows {limit}.")
     return (not reasons, reasons)
@@ -365,8 +370,8 @@ def first_month_offer_available(sub):
 
 def quote(subscription, plan, period="monthly"):
     """
-    What to charge. The first-month discount applies to a MONTHLY purchase
-    only; longer periods already carry their own prepay discount.
+    What to charge. The first-month discount applies to a MONTHLY purchase only; longer periods
+    already carry their own prepay discount.
     """
     if period not in conf.PERIOD_DAYS:
         raise ValueError(f"Unknown billing period: {period!r}")
@@ -377,9 +382,7 @@ def quote(subscription, plan, period="monthly"):
     amount, offer = list_price, False
     if period == "monthly" and first_month_offer_available(subscription):
         pct = conf.first_month_discount()
-        amount = (list_price * (Decimal(100) - pct) / Decimal(100)).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP,
-        )
+        amount = (list_price * (Decimal(100) - pct) / Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
         offer = True
     return {"amount": amount, "list_price": list_price, "period": period, "first_month_offer": offer}
 
@@ -396,8 +399,8 @@ def _apply_paid_period(sub, plan, *, amount, method, ref, period, offer):
     """
     Create the invoice + payment and EXTEND the subscription. `sub` is locked.
 
-    Paying early on the SAME plan extends from the current period end, so no
-    days are lost. A new plan, or an expired subscription, starts from now.
+    Paying early on the SAME plan extends from the current period end, so no days are lost. A new
+    plan, or an expired subscription, starts from now.
     """
     now = timezone.now()
     renewing_same_plan = (
@@ -432,20 +435,20 @@ def _apply_paid_period(sub, plan, *, amount, method, ref, period, offer):
 
 
 @transaction.atomic
-def apply_gateway_payment(subscription, plan, amount, provider_ref="",
-                          period="monthly", first_month_offer=False):
+def apply_gateway_payment(subscription, plan, amount, provider_ref="", period="monthly", first_month_offer=False):
     """
-    Called by payments.services.verify_and_apply() after the gateway confirmed
-    the payment. Idempotent: the same provider_ref never creates a second invoice.
+    Called by payments.services.verify_and_apply() after the gateway confirmed the payment.
+    Idempotent: the same provider_ref never creates a second invoice.
+
+    Only the SUBSCRIPTION row is locked (of=("self",)). A plain select_for_update() would also lock
+    the shared plan row and make every payment on the same plan queue behind each other.
     """
     if provider_ref:
-        existing = (
-            Payment.objects.select_related("invoice").filter(transaction_ref=provider_ref).first()
-        )
+        existing = Payment.objects.select_related("invoice").filter(transaction_ref=provider_ref).first()
         if existing:
             return existing.invoice
 
-    sub = Subscription.objects.select_for_update().select_related("plan").get(pk=subscription.pk)
+    sub = Subscription.objects.select_for_update(of=("self",)).select_related("plan").get(pk=subscription.pk)
     invoice = _apply_paid_period(
         sub, plan, amount=amount, method="paychangu", ref=provider_ref,
         period=period, offer=first_month_offer,
@@ -457,7 +460,7 @@ def apply_gateway_payment(subscription, plan, amount, provider_ref="",
 @transaction.atomic
 def record_manual_payment(subscription, amount, payment_method, transaction_ref="", period="monthly"):
     """Staff/owner confirms a payment received outside the system."""
-    sub = Subscription.objects.select_for_update().select_related("plan").get(pk=subscription.pk)
+    sub = Subscription.objects.select_for_update(of=("self",)).select_related("plan").get(pk=subscription.pk)
     invoice = _apply_paid_period(
         sub, sub.plan, amount=amount, method=payment_method,
         ref=transaction_ref, period=period, offer=False,
@@ -482,10 +485,9 @@ def reminder_kind(sub, today):
 
 def send_renewal_reminder(sub):
     """
-    Email + in-app reminder with a link to renew. Sent once per
-    (subscription, kind, due date). Paying moves the due date, so nothing is
-    sent after payment. WhatsApp is added when templates are approved (NOT-02).
-    Returns True if a reminder was sent.
+    Email + in-app reminder with a link to renew. Sent once per (subscription, kind, due date).
+    Paying moves the due date, so nothing is sent after payment. WhatsApp is added when templates
+    are approved (NOT-02). Returns True if a reminder was sent.
     """
     kind, due = reminder_kind(sub, timezone.localdate())
     if kind is None:
@@ -512,8 +514,7 @@ def send_renewal_reminder(sub):
         from core.notifications import notify_user
 
         send_mail(subject, body, None, [owner.email], fail_silently=False)
-        notify_user(owner, title=subject, message="Tap to renew.", level="warning",
-                    url=reverse("upgrade_plan"))
+        notify_user(owner, title=subject, message="Tap to renew.", level="warning", url=reverse("upgrade_plan"))
     except Exception:
         log.delete()        # let the next run retry
         logger.exception("Reminder %s failed for subscription %s", kind, sub.pk)
