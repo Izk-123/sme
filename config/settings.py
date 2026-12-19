@@ -15,8 +15,9 @@ Optional:
     CSRF_TRUSTED_ORIGINS=https://yourdomain.com
     EMAIL_* , PAYCHANGU_* , WHATSAPP_* , SECURE_SSL_REDIRECT
     GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
+    STAFF_2FA_REQUIRED, WHATSAPP_OTP_TEMPLATE_*
 
-Changes from the previous version:
+Changes in this version (since the previous settings file):
 
   * DEBUG now defaults to False. A forgotten .env must fail safe.
   * BASE_URL is required in production (hard-fail if missing).
@@ -25,6 +26,12 @@ Changes from the previous version:
     are set.
   * SECURE_BROWSER_XSS_FILTER removed — Django 4.0+ ignores it.
   * CACHES added so LandingPageView can memoise its three COUNTs.
+  * Two-factor authentication added via django-otp (TOTP + static
+    backup codes) for the staff console.
+  * New middleware: DeviceSessionMiddleware + StaffConsoleMiddleware.
+  * New settings: STAFF_2FA_REQUIRED, OTP_TOTP_ISSUER, OTP_TTL_SECONDS,
+    DELETION_GRACE_DAYS, WHATSAPP_OTP_TEMPLATE_NAME,
+    WHATSAPP_OTP_TEMPLATE_COPY_BUTTON.
   * Rate limiting: see the TODO at the bottom of this file. The
     project needs either django-axes (login/signup/verification)
     or an nginx limit_req zone in front of those endpoints. Not
@@ -79,7 +86,7 @@ if not ALLOWED_HOSTS:
 
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 
-# BASE_URL is now required in production — every verification link,
+# BASE_URL is required in production — every verification link,
 # invite link, and WhatsApp message depends on it, and the default
 # localhost:8000 would silently send every user to a broken URL.
 BASE_URL = os.getenv("BASE_URL", "" if not DEBUG else "http://localhost:8000")
@@ -116,6 +123,11 @@ INSTALLED_APPS = [
     "allauth.account",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
+
+    # django-otp — TOTP for staff 2FA + static backup codes
+    "django_otp",
+    "django_otp.plugins.otp_totp",
+    "django_otp.plugins.otp_static",
 
     # Async
     "channels",
@@ -166,13 +178,44 @@ PASSWORD_HASHERS = [                                     # ACCT-42: Argon2 first
 ]
 PASSWORD_RESET_TIMEOUT = 60 * 60 * 24 * 3                # reset links: 3 days
 
-# Sign-in limits (ACCT-13). Defaults shown.
+
+# --- Sign-in rate limits (ACCT-13) -------------------------------------------
+# These values are consumed by the sign-in throttle in accounts/. They cap
+# how often a single identifier (email/phone) and a single IP can attempt
+# authentication inside LOGIN_WINDOW_SECONDS.
 LOGIN_MAX_ATTEMPTS_IDENTIFIER = 5
 LOGIN_MAX_ATTEMPTS_IP = 30
 LOGIN_WINDOW_SECONDS = 900
 
-WHATSAPP_RESET_TEMPLATE_NAME = os.getenv("WHATSAPP_RESET_TEMPLATE_NAME", "")   # approved template for reset links
 
+# --- Staff two-factor authentication (django-otp) ----------------------------
+# Staff console login requires a TOTP challenge unless explicitly disabled.
+# Defaults to True in production, False in DEBUG so local dev does not need
+# an authenticator app.
+STAFF_2FA_REQUIRED = env_bool("STAFF_2FA_REQUIRED", default=not DEBUG)
+OTP_TOTP_ISSUER = "ChumaFlow"
+OTP_TTL_SECONDS = 600                                    # 10-minute OTP challenge window
+
+
+# --- Account deletion (grace window) -----------------------------------------
+# Users can cancel a pending deletion within this many days before it is
+# permanently executed by the cleanup task.
+DELETION_GRACE_DAYS = 30
+
+
+# --- WhatsApp-delivered auth codes (reset links, OTP) ------------------------
+# Meta-approved WhatsApp template names used by the auth flows. Leave empty
+# to disable WhatsApp delivery for that flow (email/SMS fallback applies).
+WHATSAPP_RESET_TEMPLATE_NAME = os.getenv("WHATSAPP_RESET_TEMPLATE_NAME", "")
+WHATSAPP_OTP_TEMPLATE_NAME = os.getenv("WHATSAPP_OTP_TEMPLATE_NAME", "")
+# If the approved template includes a "copy code" button, set this True so
+# the message payload adds the button component.
+WHATSAPP_OTP_TEMPLATE_COPY_BUTTON = env_bool(
+    "WHATSAPP_OTP_TEMPLATE_COPY_BUTTON", default=False
+)
+
+
+# --- django-allauth / OAuth --------------------------------------------------
 SITE_ID = 1
 
 ACCOUNT_LOGIN_METHODS = {"email"}
@@ -215,11 +258,19 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+
+    # OTPMiddleware must come *after* AuthenticationMiddleware so
+    # request.user is populated, and *before* any custom middleware that
+    # inspects the OTP state (e.g. StaffConsoleMiddleware).
+    "django_otp.middleware.OTPMiddleware",
+
     "allauth.account.middleware.AccountMiddleware",
 
     # Custom — order matters
     "core.middleware.CurrentMembershipMiddleware",
     "core.middleware.AuditContextMiddleware",
+    "accounts.middleware.DeviceSessionMiddleware",
+    "accounts.middleware.StaffConsoleMiddleware",
     "subscriptions.middleware.SubscriptionMiddleware",
     "core.middleware.ForcePasswordChangeMiddleware",
     "core.middleware.EmailVerificationMiddleware",
@@ -493,6 +544,7 @@ FIRST_MONTH_DISCOUNT_PERCENT = int(os.getenv("FIRST_MONTH_DISCOUNT_PERCENT", 50)
 TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", default=not DEBUG)   # behind our own nginx
 AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", 730))
 
+
 # =============================================================================
 # 17. Logging
 # =============================================================================
@@ -542,8 +594,10 @@ LOGGING = {
 # 18. Rate limiting — TODO (deployment)
 # =============================================================================
 #
-# The project has NO rate limiting on login, signup, verification, or
-# webhooks. Two options:
+# The project has NO IP-based rate limiting on login, signup, verification,
+# or webhooks. The identifier-level throttle (LOGIN_MAX_ATTEMPTS_IDENTIFIER,
+# LOGIN_WINDOW_SECONDS) is handled in application code, but per-IP abuse
+# and unauthenticated endpoint flooding are not covered. Two options:
 #
 #   Option A — django-axes
 #     pip install django-axes
@@ -559,4 +613,4 @@ LOGGING = {
 #     Repeat for /accounts/signup/, /verify-email/*, /payments/webhooks/*.
 #     Cheaper, but limited to per-IP.
 #
-# Pick one before the pilot. The current code has none.
+# Pick one before the pilot.
