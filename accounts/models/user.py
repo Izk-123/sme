@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 
 from ..email_normalization import normalize_email
@@ -12,18 +13,26 @@ class User(AbstractUser):
     Membership and Role. Do not add business fields here.
     """
 
-    must_change_password = models.BooleanField(
-        default=False, help_text="Forces a password change on next sign-in.",
-    )
-    # Canonical email for identity matching (Gmail dots, +tags, case). Kept in sync
-    # by save(), so no caller has to remember to set it. Indexed, not unique: two
-    # accounts may CLAIM the same address, only one may PROVE it (ACCT-07).
+    must_change_password = models.BooleanField(default=False, help_text="Forces a password change on next sign-in.")
+
+    # Canonical email for identity matching (Gmail dots, +tags, case). Kept in sync by save().
     email_normalized = models.CharField(max_length=254, blank=True, default="", db_index=True, editable=False)
+
+    # PROOF that this account owns its email address (an email link, or Google). The database
+    # allows one proven owner per address (uniq_proven_email), so two simultaneous
+    # confirmations cannot both win. Two accounts may still CLAIM one address (ACCT-07).
+    email_address_verified = models.BooleanField(
+        default=False, help_text="The email address itself was proven. WhatsApp verification never sets this.",
+    )
 
     class Meta(AbstractUser.Meta):
         constraints = [
-            # ACCT-90: "Alice" and "alice" can never both exist, whatever code path creates them.
-            models.UniqueConstraint(Lower("username"), name="uniq_username_ci"),
+            models.UniqueConstraint(Lower("username"), name="uniq_username_ci"),          # ACCT-90
+            models.UniqueConstraint(
+                fields=["email_normalized"],
+                condition=Q(email_address_verified=True) & ~Q(email_normalized=""),
+                name="uniq_proven_email",
+            ),
         ]
 
     def __str__(self):
@@ -31,18 +40,30 @@ class User(AbstractUser):
 
     def clean(self):
         super().clean()
-        # Apply the username rules to NEW usernames and to changes. Legacy usernames that
-        # break the rules stay editable as long as the username itself is left alone.
+        # Username rules apply to NEW usernames and to changes; a legacy username that breaks
+        # them stays editable as long as the username itself is left alone.
         if self.username and (
             not self.pk or User.objects.filter(pk=self.pk).exclude(username=self.username).exists()
         ):
             validate_username(self.username)
 
     def save(self, *args, **kwargs):
-        self.email_normalized = normalize_email(self.email)
+        """
+        Keeps email_normalized in sync, and enforces one invariant: a proof belongs to the
+        address it was given for, so changing the address clears it.
+        """
+        new_normalized = normalize_email(self.email)
         update_fields = kwargs.get("update_fields")
+        touches_email = update_fields is None or "email" in update_fields
+
+        if self.pk and touches_email and self.email_address_verified:
+            old = type(self).objects.filter(pk=self.pk).values_list("email_normalized", flat=True).first()
+            if old is not None and old != new_normalized:
+                self.email_address_verified = False
+
+        self.email_normalized = new_normalized
         if update_fields is not None and "email" in update_fields:
-            kwargs["update_fields"] = {*update_fields, "email_normalized"}
+            kwargs["update_fields"] = {*update_fields, "email_normalized", "email_address_verified"}
         super().save(*args, **kwargs)
 
     # Deprecated shortcuts. Views use request.organization / request.membership.

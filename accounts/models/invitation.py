@@ -22,15 +22,11 @@ class InvitationQuerySet(models.QuerySet):
 
 class Invitation(models.Model):
     """
-    An owner-issued, single-use link to join a business. The owner shares it however they
-    reach the person (WhatsApp, SMS, in person). Created through
-    accounts.services.create_invitation(), which enforces the plan limit.
+    An owner-issued, single-use link to join a business. The owner shares it however they reach
+    the person. Created only through accounts.services.create_invitation() (plan limit included).
     """
 
-    STATUS_CHOICES = [
-        ("pending", "Pending"), ("accepted", "Accepted"),
-        ("expired", "Expired"), ("revoked", "Revoked"),
-    ]
+    STATUS_CHOICES = [("pending", "Pending"), ("accepted", "Accepted"), ("expired", "Expired"), ("revoked", "Revoked")]
 
     organization = models.ForeignKey("organizations.Organization", on_delete=models.CASCADE, related_name="invitations")
     role = models.ForeignKey("accounts.Role", on_delete=models.PROTECT)

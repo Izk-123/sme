@@ -5,19 +5,15 @@ from django.db.models import Q
 
 class Role(models.Model):
     """
-    A role a Membership carries. System roles (organization=None) are shared by every
-    business. What a role may DO is defined in core.permissions.ROLE_PERMISSIONS, keyed
-    by slug, so a system role's slug is security-critical and is locked in the admin.
+    A role a Membership carries. System roles (organization=None) are shared by every business.
+    What a role may DO is defined in core.permissions.ROLE_PERMISSIONS, keyed by slug, so a
+    system role's slug is security-critical and is locked in the admin.
     """
 
-    SYSTEM_ROLES = [
-        ("owner", "Owner"), ("cashier", "Cashier"),
-        ("stock_clerk", "Stock Clerk"), ("accountant", "Accountant"),
-    ]
+    SYSTEM_ROLES = [("owner", "Owner"), ("cashier", "Cashier"), ("stock_clerk", "Stock Clerk"), ("accountant", "Accountant")]
 
     organization = models.ForeignKey(
-        "organizations.Organization", on_delete=models.CASCADE, related_name="roles",
-        null=True, blank=True,
+        "organizations.Organization", on_delete=models.CASCADE, related_name="roles", null=True, blank=True,
         help_text="Blank for shared system roles. Set for a custom role of one business.",
     )
     name = models.CharField(max_length=100)
@@ -29,8 +25,7 @@ class Role(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["organization", "slug"], name="unique_role_slug_per_org"),
-            # NULLs are distinct in SQL, so the constraint above lets two system "owner" roles
-            # exist. This one closes that gap.
+            # NULLs are distinct in SQL, so the line above lets two system "owner" roles exist.
             models.UniqueConstraint(fields=["slug"], condition=Q(organization__isnull=True), name="unique_system_role_slug"),
         ]
         ordering = ["name"]
