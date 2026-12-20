@@ -1,9 +1,20 @@
 """
-Builds the end-of-day summary for one business (SRS NOT-03, ENG-02).
+Builds the end-of-day summary for ONE business (SRS NOT-03, ENG-02).
 
-Pure read-only: every figure comes from reports.finance, so the message always
-agrees with the dashboard and the reports (SDD §5.11). Plain words, no
-accounting terms.
+Pure read-only: every figure comes from reports.finance, so the message
+always agrees with the dashboard and the reports (SDD §5.11). Plain
+words, no accounting terms.
+
+This module only COMPOSES the message. It does not decide who receives
+it — that is the daily-summary job's job:
+
+  * Recipients are users holding Perm.SUMMARY_RECEIVE, filtered by their
+    per-user, per-business NotificationPreference flags
+    (summary_in_app / summary_email).
+  * The job uses had_recent_activity() to skip businesses that have been
+    quiet for ACTIVITY_WINDOW_DAYS, and DailySummaryLog's unique
+    (organization, recipient, summary_date) constraint to be safe to run
+    twice (SDD §8.7).
 """
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -16,8 +27,8 @@ from expenses.models import Expense
 from reports import finance
 from sales.models import Product, Sale
 
-# money._format is module-private but lives in this app; reusing it keeps one
-# definition of how kwacha is written.
+# money._format is module-private but lives in this app; reusing it keeps
+# one definition of how kwacha is written.
 from .templatetags.money import SYMBOLS, _format
 
 # A business with no sales or expenses for this many days is not nagged.
@@ -26,26 +37,45 @@ ACTIVITY_WINDOW_DAYS = 7
 
 @dataclass(frozen=True)
 class DailySummary:
+    """Everything the daily-summary job needs to deliver one business's message."""
+
     title: str      # in-app notification title
     short: str      # in-app notification body (one line)
     subject: str    # email subject
-    body: str       # email body (plain text)
+    body: str       # email body (plain text, newline-delimited)
 
 
-def had_recent_activity(org, day):
-    """True if the business recorded a sale or expense in the last week (including `day`)."""
+def had_recent_activity(org, day) -> bool:
+    """
+    True if the business recorded a sale or expense in the last
+    ACTIVITY_WINDOW_DAYS days, including `day`.
+
+    The daily job uses this to skip silent businesses so we don't send
+    "0 sales today" emails into the void.
+    """
     since = day - timedelta(days=ACTIVITY_WINDOW_DAYS - 1)
     return (
-        Sale.objects.filter(organization=org, created_at__date__range=(since, day)).exists()
-        or Expense.objects.filter(organization=org, date__range=(since, day)).exists()
+        Sale.objects.filter(
+            organization=org, created_at__date__range=(since, day)
+        ).exists()
+        or Expense.objects.filter(
+            organization=org, date__range=(since, day)
+        ).exists()
     )
 
 
 def build_daily_summary(org, day: date) -> DailySummary:
-    """Compose the summary for `day` (a local business date)."""
+    """
+    Compose the summary for `day` (a LOCAL business date, not UTC).
+
+    Every number is pulled from reports.finance so the message can never
+    disagree with the dashboard or the reports. No arithmetic happens
+    here except the "up/down X% on yesterday" phrasing.
+    """
     symbol = SYMBOLS.get(org.currency, org.currency)
 
     def m(amount):
+        """Format an amount in the business's own currency."""
         return _format(amount, symbol, None)
 
     f = finance.period_figures(org, day, day)
@@ -53,9 +83,11 @@ def build_daily_summary(org, day: date) -> DailySummary:
     prev = finance.period_figures(org, yesterday, yesterday)
 
     sales_count = Sale.objects.filter(organization=org, created_at__date=day).count()
+
     owed_qs, owed_total = finance.receivables(org)
     owing_count = owed_qs.count()
     _, owe_total = finance.payables(org)
+
     low_stock = (
         Product.objects
         .filter(organization=org, stock_quantity__lte=F("low_stock_threshold"))
@@ -88,7 +120,7 @@ def build_daily_summary(org, day: date) -> DailySummary:
         f"Low on stock: {low_stock} product(s)",
     ]
 
-    # ---- Things that need attention ----
+    # ---- Things that need the owner's attention ----
     attention = []
     if sales_count == 0:
         attention.append("No sales were recorded today.")
@@ -107,11 +139,14 @@ def build_daily_summary(org, day: date) -> DailySummary:
     if attention:
         lines += ["", "Needs your attention:"] + [f"- {a}" for a in attention]
 
+    # ---- Deep links. The notification-preferences screen lives in
+    #      accounts now; its URL name is `settings` and the notifications
+    #      section is the `#notifications` anchor on that page.
     base = settings.BASE_URL.rstrip("/")
     lines += [
         "",
         f"Open ChumaFlow: {base}{reverse('home')}",
-        f"Change or stop these summaries: {base}{reverse('notification_settings')}",
+        f"Change or stop these summaries: {base}{reverse('settings')}#notifications",
     ]
 
     return DailySummary(

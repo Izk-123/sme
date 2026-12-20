@@ -1,7 +1,14 @@
+"""
+Admin registrations for the core app.
+
+`NotificationSetting` was removed from core/models.py when notification
+preferences moved to `accounts.NotificationPreference`. Its admin lives
+in accounts/admin.py — do not re-register it here.
+"""
 from django.contrib import admin
 from unfold.admin import ModelAdmin
 
-from .models import AuditLog, DailySummaryLog, Notification, NotificationSetting
+from .models import AuditLog, DailySummaryLog, Notification
 
 
 @admin.register(Notification)
@@ -11,16 +18,13 @@ class NotificationAdmin(ModelAdmin):
     search_fields = ("recipient__username", "title")
 
 
-@admin.register(NotificationSetting)
-class NotificationSettingAdmin(ModelAdmin):
-    list_display = ("user", "organization", "daily_summary", "summary_in_app", "summary_email", "sale_alerts")
-    list_filter = ("daily_summary", "summary_email", "sale_alerts")
-    search_fields = ("user__username", "user__email", "organization__name")
-
-
 @admin.register(AuditLog)
 class AuditLogAdmin(ModelAdmin):
-    """Read-only. The model itself refuses edits and deletes, so even a superuser cannot rewrite history."""
+    """
+    Read-only. The model itself refuses edits and deletes, so even a
+    superuser cannot rewrite history. The only removal path is
+    AuditLog.objects.purge_older_than(days), used by the retention job.
+    """
 
     list_display = ("created_at", "organization", "actor_label", "action", "summary", "ip_address")
     list_filter = ("action", "organization")

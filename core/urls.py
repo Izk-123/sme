@@ -21,7 +21,8 @@ urlpatterns = [
     path("onboarding/", views.OnboardingWizardView.as_view(), name="onboarding"),
     path("onboarding/step/<int:step>/", views.OnboardingStepView.as_view(), name="onboarding_step"),
 
-    # ---- Activity log (ADM-03) and notification settings (ENG-09) ----
+    # ---- Activity log (ADM-03) ----
+    # Notification settings moved to accounts; the deep link is now
+    # `reverse("settings") + "#notifications"` (see core/summaries.py).
     path("activity/", views.AuditLogListView.as_view(), name="audit_log"),
-    path("notifications/settings/", views.NotificationSettingsView.as_view(), name="notification_settings"),
 ]

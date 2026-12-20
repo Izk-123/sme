@@ -1,12 +1,25 @@
-from django import forms
+"""
+Core forms.
 
-from .models import NotificationSetting
+Notification preferences moved to `accounts` together with the
+`accounts.NotificationPreference` model (see core/models.py docstring).
+`NotificationSettingsForm` was deleted when that move happened; the
+"Settings > Notifications" screen is now served by accounts. Only the
+shared widget-styling mixin stays here, because other core forms rely on
+it.
+"""
+from django import forms
 
 
 class BootstrapFormMixin:
     """
-    Adds Bootstrap's form-control / form-select / form-check-input classes to
-    every widget. Inherit it FIRST: class MyForm(BootstrapFormMixin, forms.Form).
+    Adds Bootstrap's form-control / form-select / form-check-input
+    classes to every widget.
+
+    Inherit it FIRST so its __init__ runs before the base form's:
+
+        class MyForm(BootstrapFormMixin, forms.Form):
+            ...
     """
 
     def __init__(self, *args, **kwargs):
@@ -21,17 +34,3 @@ class BootstrapFormMixin:
             else:
                 css_class = "form-control"
             widget.attrs["class"] = f"{existing} {css_class}".strip()
-
-
-class NotificationSettingsForm(BootstrapFormMixin, forms.ModelForm):
-    """Per-user, per-business notification choices (SRS ENG-09)."""
-
-    class Meta:
-        model = NotificationSetting
-        fields = ["daily_summary", "summary_in_app", "summary_email", "sale_alerts"]
-        labels = {
-            "daily_summary": "Daily summary",
-            "summary_in_app": "Show the summary in the app",
-            "summary_email": "Email me the summary",
-            "sale_alerts": "Tell me when staff record a sale",
-        }
