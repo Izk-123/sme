@@ -21,14 +21,11 @@ from django.urls import reverse
 from core.audit import record
 from core.models import AuditAction
 
+from .email_normalization import normalize_email
 from .models import User, UserProfile
 from .services import generate_username
 
 logger = logging.getLogger(__name__)
-
-
-def normalize_email(email):
-    return (email or "").strip().casefold()
 
 
 class ChumaFlowAccountAdapter(DefaultAccountAdapter):

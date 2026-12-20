@@ -23,6 +23,7 @@ from core.models import AuditAction
 from core.notifications import notify_user
 from subscriptions.services import check_limit, get_subscription
 
+from .email_normalization import normalize_email
 from .models import Invitation, Membership, NotificationPreference, PhoneNumber, UserProfile
 from .phones import phone_variants, to_e164
 from .validators import USERNAME_MAX, USERNAME_MIN, validate_username
@@ -30,11 +31,6 @@ from .verification import CHANNEL_EMAIL, CHANNEL_WHATSAPP, send_reset_email, sen
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
-
-
-def normalize_email(email):
-    """Normalize an email address for consistent account matching."""
-    return (email or "").strip().casefold()
 
 
 class ServiceError(Exception):

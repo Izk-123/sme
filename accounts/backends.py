@@ -14,12 +14,8 @@ from django.db.models import Q
 from core.audit import client_ip
 
 from . import throttle
+from .email_normalization import normalize_email
 from .phones import phone_variants, to_e164
-
-
-def normalize_email(value):
-    """Normalize an email identifier for matching against stored normalized values."""
-    return (value or "").strip().casefold()
 
 
 class IdentifierBackend(ModelBackend):
