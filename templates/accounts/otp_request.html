@@ -1,0 +1,49 @@
+{% extends "base/base_auth.html" %}
+{% block title %}Sign in with a code — ChumaFlow{% endblock %}
+
+{% block showcase_heading %}Sign in with a WhatsApp code.{% endblock %}
+{% block showcase_subheading %}We'll send a 6-digit code to the WhatsApp number already confirmed on your account. No password needed.{% endblock %}
+
+{% block auth_content %}
+<div class="mb-4">
+  <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">Sign in with a code</h1>
+  <p class="small mb-0" style="color: var(--text-muted);">
+    Enter the WhatsApp number linked to your account.
+  </p>
+</div>
+
+<form class="row g-3 needs-validation" method="post" novalidate>
+  {% csrf_token %}
+
+  {% if form.errors %}
+    <div class="col-12">
+      <div class="alert alert-danger small rounded-3" role="alert">
+        <i class="bi bi-exclamation-circle-fill me-2"></i>
+        {% if form.non_field_errors %}{{ form.non_field_errors|striptags }}{% else %}Please fix the error below.{% endif %}
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="col-12">
+    <label for="{{ form.phone_number.id_for_label }}" class="form-label">WhatsApp number</label>
+    {{ form.phone_number }}
+    {% if form.phone_number.errors %}
+      <div class="invalid-feedback d-block small">{{ form.phone_number.errors.0 }}</div>
+    {% endif %}
+  </div>
+
+  <div class="col-12 mt-2">
+    <button class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;" type="submit">
+      <i class="bi bi-whatsapp"></i>
+      <span>Send code</span>
+    </button>
+  </div>
+
+  <div class="col-12 pt-1">
+    <p class="small mb-0 text-center" style="color: var(--text-muted);">
+      Prefer your password?
+      <a href="{% url 'login' %}" class="fw-bold" style="color: var(--cf-flow-teal); text-decoration: none;">Sign in with password</a>
+    </p>
+  </div>
+</form>
+{% endblock %}

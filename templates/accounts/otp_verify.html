@@ -1,0 +1,49 @@
+{% extends "base/base_auth.html" %}
+{% block title %}Enter your code — ChumaFlow{% endblock %}
+
+{% block showcase_heading %}Enter the code we sent.{% endblock %}
+{% block showcase_subheading %}The 6-digit code arrives on WhatsApp and expires in 10 minutes.{% endblock %}
+
+{% block auth_content %}
+<div class="mb-4">
+  <h1 class="h4 mb-1" style="font-weight: 800; color: var(--text-heading);">Enter the code</h1>
+  <p class="small mb-0" style="color: var(--text-muted);">
+    Check your WhatsApp messages.
+  </p>
+</div>
+
+<form class="row g-3 needs-validation" method="post" novalidate>
+  {% csrf_token %}
+
+  {% if form.errors %}
+    <div class="col-12">
+      <div class="alert alert-danger small rounded-3" role="alert">
+        <i class="bi bi-exclamation-circle-fill me-2"></i>
+        {% if form.non_field_errors %}{{ form.non_field_errors|striptags }}{% else %}Please fix the error below.{% endif %}
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="col-12">
+    <label for="{{ form.code.id_for_label }}" class="form-label">6-digit code</label>
+    {{ form.code }}
+    {% if form.code.errors %}
+      <div class="invalid-feedback d-block small">{{ form.code.errors.0 }}</div>
+    {% endif %}
+  </div>
+
+  <div class="col-12 mt-2">
+    <button class="btn-cf-primary w-100 justify-content-center" style="min-height: 46px;" type="submit">
+      <i class="bi bi-shield-check"></i>
+      <span>Verify and sign in</span>
+    </button>
+  </div>
+
+  <div class="col-12 pt-1">
+    <p class="small mb-0 text-center" style="color: var(--text-muted);">
+      Didn't get it?
+      <a href="{% url 'otp_request' %}" class="fw-bold" style="color: var(--cf-flow-teal); text-decoration: none;">Send another code</a>
+    </p>
+  </div>
+</form>
+{% endblock %}

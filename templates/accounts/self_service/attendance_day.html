@@ -1,0 +1,89 @@
+{% extends "base/base.html" %}
+{% block title %}Attendance for {{ day|date:"d M Y" }} — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Attendance</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      {{ day|date:"l d M Y" }} · record who was in and when.
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <form method="get" class="d-flex gap-2">
+      <input type="date" name="date" value="{{ day|date:'Y-m-d' }}" max="{{ day|date:'Y-m-d' }}"
+             class="form-control form-control-sm">
+      <button type="submit" class="btn-cf-outline btn-cf-sm">
+        <i class="bi bi-calendar"></i><span>Go</span>
+      </button>
+    </form>
+    <a href="{% url 'team_list' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-arrow-left"></i><span>Team</span>
+    </a>
+  </div>
+</div>
+
+<div class="cf-card p-3 p-md-4">
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
+
+    <div class="table-responsive">
+      <table class="cf-table align-middle">
+        <thead>
+          <tr>
+            <th>Team member</th>
+            <th>Status</th>
+            <th>In</th>
+            <th>Out</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr>
+              <td data-label="Member">
+                <div class="fw-bold">{{ row.membership.user.username }}</div>
+                <div class="small" style="color: var(--text-muted);">{{ row.membership.role.name }}</div>
+              </td>
+              <td data-label="Status">
+                <select name="status_{{ row.membership.pk }}" class="form-select form-select-sm">
+                  <option value="">— leave as is —</option>
+                  {% for value, label in statuses %}
+                    <option value="{{ value }}"
+                            {% if row.record and row.record.status == value %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td data-label="In">
+                <input type="time" name="in_{{ row.membership.pk }}" class="form-control form-control-sm"
+                       value="{% if row.record and row.record.check_in %}{{ row.record.check_in|time:'H:i' }}{% endif %}">
+              </td>
+              <td data-label="Out">
+                <input type="time" name="out_{{ row.membership.pk }}" class="form-control form-control-sm"
+                       value="{% if row.record and row.record.check_out %}{{ row.record.check_out|time:'H:i' }}{% endif %}">
+              </td>
+              <td data-label="Notes">
+                <input type="text" name="notes_{{ row.membership.pk }}" class="form-control form-control-sm"
+                       maxlength="500"
+                       value="{% if row.record %}{{ row.record.notes }}{% endif %}">
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="5" class="text-center small py-3" style="color: var(--text-muted);">
+              No active team members.
+            </td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="d-flex flex-column flex-sm-row gap-2 mt-3">
+      <button type="submit" class="btn-cf-primary flex-grow-1 justify-content-center">
+        <i class="bi bi-check2-circle"></i><span>Save attendance</span>
+      </button>
+      <a href="{% url 'team_list' %}" class="btn-cf-outline justify-content-center">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

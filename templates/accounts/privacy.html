@@ -1,0 +1,109 @@
+{% extends "base/base.html" %}
+{% block title %}Privacy — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Privacy &amp; data</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Download your data or schedule deletion of your account.
+    </p>
+  </div>
+  <a href="{% url 'settings' %}#security" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Settings</span>
+  </a>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <header class="cf-settings-header">
+        <span class="cf-kpi-icon teal"><i class="bi bi-download"></i></span>
+        <div class="min-w-0 flex-grow-1">
+          <h2 class="cf-settings-header__title">Download your data</h2>
+          <p class="cf-settings-header__desc">
+            Get a JSON copy of everything tied to your account.
+          </p>
+        </div>
+      </header>
+      <a href="{% url 'export_my_data' %}" class="btn-cf-primary justify-content-center">
+        <i class="bi bi-download"></i>
+        <span>Export my account (JSON)</span>
+      </a>
+
+      {% if can_export_business %}
+        <hr class="my-4" style="border-color: var(--border-subtle);">
+        <h3 class="cf-group-heading">Business data</h3>
+        <p class="small mb-3" style="color: var(--text-muted);">
+          Download a ZIP of CSVs covering every business record.
+        </p>
+        <a href="{% url 'export_business_data' %}" class="btn-cf-outline justify-content-center">
+          <i class="bi bi-file-zip"></i>
+          <span>Export business data (ZIP)</span>
+        </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="cf-card p-3 p-md-4 h-100">
+      <header class="cf-settings-header">
+        <span class="cf-kpi-icon teal"><i class="bi bi-person-x"></i></span>
+        <div class="min-w-0 flex-grow-1">
+          <h2 class="cf-settings-header__title">Delete your account</h2>
+          <p class="cf-settings-header__desc">
+            Deletion is scheduled 30 days out — you can cancel any time before then.
+          </p>
+        </div>
+      </header>
+
+      {% if pending %}
+        <div class="alert alert-warning small rounded-3 mb-3" role="alert">
+          <i class="bi bi-hourglass-split me-2"></i>
+          Deletion scheduled for <strong>{{ pending.execute_after|date:"d M Y" }}</strong>.
+          Business closing: <strong>{% if pending.close_business %}yes{% else %}no{% endif %}</strong>.
+        </div>
+        <form method="post" action="{% url 'cancel_deletion' %}" class="d-grid">
+          {% csrf_token %}
+          <button type="submit" class="btn-cf-outline justify-content-center">
+            <i class="bi bi-x-circle"></i>
+            <span>Cancel deletion</span>
+          </button>
+        </form>
+
+      {% else %}
+        {% if sole_owner_orgs %}
+          <div class="alert alert-info small rounded-3 mb-3" role="alert">
+            <i class="bi bi-info-circle-fill me-2"></i>
+            You are the only owner of:
+            {% for org in sole_owner_orgs %}<strong>{{ org.name }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}.
+            Those businesses will be closed if you delete your account.
+          </div>
+        {% endif %}
+
+        <form method="post" action="{% url 'request_deletion' %}" novalidate>
+          {% csrf_token %}
+          {% if form.non_field_errors %}
+            <div class="alert alert-danger small rounded-3">{{ form.non_field_errors|striptags }}</div>
+          {% endif %}
+          <div class="form-check mb-3">
+            {{ form.close_business }}
+            <label for="{{ form.close_business.id_for_label }}" class="form-check-label small">
+              Close businesses I am the only owner of
+            </label>
+            {% if form.close_business.errors %}
+              <div class="invalid-feedback d-block small">{{ form.close_business.errors.0 }}</div>
+            {% endif %}
+          </div>
+          <button type="submit" class="btn-cf-outline justify-content-center w-100"
+                  onclick="return confirm('Schedule deletion of your account? You can cancel for 30 days.');">
+            <i class="bi bi-trash"></i>
+            <span>Schedule deletion</span>
+          </button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

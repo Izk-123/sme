@@ -1,0 +1,90 @@
+{% extends "base/base.html" %}
+{% block title %}Set up two-factor — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-10 col-lg-8">
+    <div class="cf-card p-3 p-md-4">
+      <div class="cf-settings-header">
+        <span class="cf-kpi-icon teal"><i class="bi bi-qr-code"></i></span>
+        <div class="min-w-0 flex-grow-1">
+          <h2 class="cf-settings-header__title">Set up two-factor</h2>
+          <p class="cf-settings-header__desc">
+            Scan the QR code with your authenticator app, then enter a code to confirm.
+          </p>
+        </div>
+      </div>
+
+      {% if error %}
+        <div class="alert alert-danger small rounded-3" role="alert">
+          <i class="bi bi-exclamation-circle-fill me-2"></i>{{ error }}
+        </div>
+      {% endif %}
+
+      <div class="row g-4">
+        <div class="col-12 col-md-5 text-center">
+          {% if qr %}
+            <img src="{{ qr }}" alt="QR code" class="img-fluid rounded-3 mb-2"
+                 style="max-width: 220px; border: 1px solid var(--border-color); padding: 8px; background: #fff;">
+            <p class="small mb-0" style="color: var(--text-muted);">Scan this with your app.</p>
+          {% else %}
+            <div class="cf-settings-empty">
+              <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-key"></i></span>
+              <p class="cf-settings-empty__title">Enter the key manually</p>
+              <p class="cf-settings-empty__hint">Paste this key into your authenticator app.</p>
+            </div>
+          {% endif %}
+        </div>
+
+        <div class="col-12 col-md-7">
+          <label class="form-label small fw-bold">Secret key</label>
+          <div class="input-group mb-3">
+            <input type="text" class="form-control font-monospace" value="{{ secret }}" readonly id="secretInput">
+            <button type="button" class="btn-cf-outline" id="copySecret">
+              <i class="bi bi-clipboard"></i>
+            </button>
+          </div>
+          <p class="small mb-3" style="color: var(--text-muted);">
+            Account: <code>{{ request.user.username }}</code> · Issuer: <code>ChumaFlow</code>
+          </p>
+
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next }}">
+
+            <div class="mb-3">
+              <label for="token" class="form-label small fw-bold">Confirm with a 6-digit code</label>
+              <input type="text" id="token" name="token" class="form-control form-control-lg"
+                     inputmode="numeric" autocomplete="one-time-code" autofocus required
+                     style="letter-spacing: 0.25em; text-align: center; font-size: 1.35rem;">
+            </div>
+
+            <button type="submit" class="btn-cf-primary w-100 justify-content-center">
+              <i class="bi bi-check2-circle"></i>
+              <span>Enable two-factor</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    var btn = document.getElementById("copySecret");
+    var input = document.getElementById("secretInput");
+    if (!btn || !input) return;
+    btn.addEventListener("click", function () {
+      input.select();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(input.value);
+      } else {
+        document.execCommand("copy");
+      }
+    });
+  })();
+</script>
+{% endblock %}

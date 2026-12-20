@@ -1,0 +1,69 @@
+{% extends "base/base.html" %}
+{% block title %}My requests — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">My requests</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Everything you've sent for review, newest first.
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'expense_request_new' %}" class="btn-cf-primary btn-cf-sm">
+      <i class="bi bi-receipt"></i><span>New claim</span>
+    </a>
+    <a href="{% url 'employee_request_new' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-envelope"></i><span>New request</span>
+    </a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <h2 class="cf-group-heading">Expense claims</h2>
+      {% for r in expense_requests %}
+        <div class="cf-settings-item">
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">{{ r.amount|floatformat:2 }} · {{ r.category }}</p>
+            <p class="cf-settings-item__meta">{{ r.created_at|date:"d M Y" }}</p>
+            {% if r.description %}<p class="cf-settings-item__meta">{{ r.description }}</p>{% endif %}
+          </div>
+          {% if r.status == "pending" %}<span class="cf-pill neutral">Pending</span>
+          {% elif r.status == "approved" %}<span class="cf-pill paid">Approved</span>
+          {% else %}<span class="cf-pill out-of-stock">Rejected</span>{% endif %}
+        </div>
+      {% empty %}
+        <div class="cf-settings-empty">
+          <p class="cf-settings-empty__title">No claims yet</p>
+          <p class="cf-settings-empty__hint">Submit a claim to get started.</p>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <h2 class="cf-group-heading">Employee requests</h2>
+      {% for r in employee_requests %}
+        <div class="cf-settings-item">
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">{{ r.get_request_type_display }}</p>
+            <p class="cf-settings-item__meta">{{ r.created_at|date:"d M Y" }}</p>
+            {% if r.description %}<p class="cf-settings-item__meta">{{ r.description }}</p>{% endif %}
+          </div>
+          {% if r.status == "pending" %}<span class="cf-pill neutral">Pending</span>
+          {% elif r.status == "approved" %}<span class="cf-pill paid">Approved</span>
+          {% else %}<span class="cf-pill out-of-stock">Rejected</span>{% endif %}
+        </div>
+      {% empty %}
+        <div class="cf-settings-empty">
+          <p class="cf-settings-empty__title">No requests yet</p>
+          <p class="cf-settings-empty__hint">Request leave or equipment when you need it.</p>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

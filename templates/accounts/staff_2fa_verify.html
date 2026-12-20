@@ -1,0 +1,47 @@
+{% extends "base/base.html" %}
+{% block title %}Two-factor code — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <div class="cf-card p-3 p-md-4">
+      <div class="cf-settings-header">
+        <span class="cf-kpi-icon teal"><i class="bi bi-shield-lock"></i></span>
+        <div class="min-w-0 flex-grow-1">
+          <h2 class="cf-settings-header__title">Two-factor code</h2>
+          <p class="cf-settings-header__desc">
+            Enter the 6-digit code from your authenticator app, or a backup code.
+          </p>
+        </div>
+      </div>
+
+      {% if error %}
+        <div class="alert alert-danger small rounded-3" role="alert">
+          <i class="bi bi-exclamation-circle-fill me-2"></i>{{ error }}
+        </div>
+      {% endif %}
+
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+
+        <div class="mb-3">
+          <label for="token" class="form-label small fw-bold">Code</label>
+          <input type="text" id="token" name="token" class="form-control form-control-lg"
+                 inputmode="numeric" autocomplete="one-time-code" autofocus required
+                 style="letter-spacing: 0.25em; text-align: center; font-size: 1.35rem;">
+        </div>
+
+        <button type="submit" class="btn-cf-primary w-100 justify-content-center">
+          <i class="bi bi-shield-check"></i>
+          <span>Verify</span>
+        </button>
+      </form>
+
+      <p class="small text-center mt-3 mb-0" style="color: var(--text-muted);">
+        Lost your device? Use one of the backup codes you saved when you enabled two-factor.
+      </p>
+    </div>
+  </div>
+</div>
+{% endblock %}

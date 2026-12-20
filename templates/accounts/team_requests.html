@@ -7,13 +7,20 @@
   <div>
     <h1 class="h4 fw-bold mb-0">Employee Requests</h1>
     <p class="small mb-0 mt-1" style="color: var(--text-muted);">
-      Review staff expense claims and operational requests.
+      Approve or reject staff expense claims and operational requests. Approving a claim does not create an expense.
     </p>
   </div>
-  <a href="{% url 'team_list' %}" class="btn-cf-outline">
-    <i class="bi bi-people"></i>
-    <span>Team</span>
-  </a>
+  <div class="d-flex gap-2">
+    <a href="{% url 'task_assign' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-list-check"></i><span>Assign task</span>
+    </a>
+    <a href="{% url 'team_attendance' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-calendar-check"></i><span>Attendance</span>
+    </a>
+    <a href="{% url 'team_list' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-people"></i><span>Team</span>
+    </a>
+  </div>
 </div>
 
 <div class="row g-3 g-md-4">
@@ -28,56 +35,64 @@
           </span>
           <span>Expense Claims</span>
         </h2>
-        {% if expense_requests %}
-          <span class="cf-pill warning tabular-nums">{{ expense_requests|length }}</span>
+        {% if pending_claims %}
+          <span class="cf-pill warning tabular-nums">{{ pending_claims|length }}</span>
         {% endif %}
       </div>
 
-      {% if expense_requests %}
-        <div class="d-flex flex-column gap-2">
-          {% for exp in expense_requests %}
-            <div class="p-3 rounded-3 border" style="background: var(--bg-surface-hover); border-color: var(--border-color) !important;">
-              <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
-                <div class="min-w-0 flex-grow-1">
-                  <div class="fw-bold small" style="color: var(--text-heading);">{{ exp.membership.user.username }}</div>
-                  <div class="small mt-0.5">
-                    <span class="fw-bold tabular-nums" style="color: var(--cf-gold-dark);">{% money exp.amount %}</span>
-                    <span style="color: var(--text-muted);">· {{ exp.category }}</span>
-                  </div>
-                  {% if exp.description %}
-                    <div class="small mt-1" style="color: var(--text-muted);">{{ exp.description }}</div>
-                  {% endif %}
-                </div>
-
-                {% if exp.status == "pending" %}
-                  <div class="d-flex gap-1 flex-shrink-0">
-                    <form method="post" action="{% url 'review_expense_request' exp.pk 'approve' %}">
-                      {% csrf_token %}
-                      <button type="submit" class="btn-cf-outline btn-cf-sm text-success" title="Approve">
-                        <i class="bi bi-check2"></i>
-                      </button>
-                    </form>
-                    <form method="post" action="{% url 'review_expense_request' exp.pk 'reject' %}">
-                      {% csrf_token %}
-                      <button type="submit" class="btn-cf-outline btn-cf-sm text-danger" title="Reject">
-                        <i class="bi bi-x-lg"></i>
-                      </button>
-                    </form>
-                  </div>
-                {% elif exp.status == "approved" %}
-                  <span class="cf-pill paid">Approved</span>
-                {% else %}
-                  <span class="cf-pill out-of-stock">Rejected</span>
-                {% endif %}
+      {% for exp in pending_claims %}
+        <div class="p-3 rounded-3 border mb-2" style="background: var(--bg-surface-hover); border-color: var(--border-color) !important;">
+          <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+            <div class="min-w-0 flex-grow-1">
+              <div class="fw-bold small" style="color: var(--text-heading);">{{ exp.membership.user.username }}</div>
+              <div class="small mt-0.5">
+                <span class="fw-bold tabular-nums" style="color: var(--cf-gold-dark);">{% money exp.amount %}</span>
+                <span style="color: var(--text-muted);">· {{ exp.category }}</span>
               </div>
+              {% if exp.description %}
+                <div class="small mt-1" style="color: var(--text-muted);">{{ exp.description }}</div>
+              {% endif %}
             </div>
-          {% endfor %}
+            <div class="d-flex gap-1 flex-shrink-0">
+              <form method="post" action="{% url 'review_request' 'expense' exp.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="decision" value="approved">
+                <button type="submit" class="btn-cf-outline btn-cf-sm text-success" title="Approve">
+                  <i class="bi bi-check2"></i>
+                </button>
+              </form>
+              <form method="post" action="{% url 'review_request' 'expense' exp.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="decision" value="rejected">
+                <button type="submit" class="btn-cf-outline btn-cf-sm text-danger" title="Reject">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </form>
+            </div>
+          </div>
         </div>
-      {% else %}
+      {% empty %}
         <div class="text-center py-5 flex-grow-1 d-flex flex-column align-items-center justify-content-center">
           <i class="bi bi-receipt mb-2" style="font-size: 2.2rem; color: var(--text-muted); opacity: 0.45;"></i>
-          <p class="small mb-0" style="color: var(--text-muted);">No expense claims yet.</p>
+          <p class="small mb-0" style="color: var(--text-muted);">No pending claims.</p>
         </div>
+      {% endfor %}
+
+      {% if recent_claims %}
+        <h3 class="cf-group-heading mt-4">Recently reviewed</h3>
+        {% for exp in recent_claims %}
+          <div class="cf-settings-item">
+            <div class="min-w-0 flex-grow-1">
+              <p class="cf-settings-item__title">{{ exp.membership.user.username }} · {% money exp.amount %}</p>
+              <p class="cf-settings-item__meta">{{ exp.category }} · {{ exp.reviewed_at|date:"d M Y" }}</p>
+            </div>
+            {% if exp.status == "approved" %}
+              <span class="cf-pill paid">Approved</span>
+            {% else %}
+              <span class="cf-pill out-of-stock">Rejected</span>
+            {% endif %}
+          </div>
+        {% endfor %}
       {% endif %}
     </div>
   </div>
@@ -92,51 +107,59 @@
           </span>
           <span>General Requests</span>
         </h2>
-        {% if employee_requests %}
-          <span class="cf-pill neutral tabular-nums">{{ employee_requests|length }}</span>
+        {% if pending_requests %}
+          <span class="cf-pill neutral tabular-nums">{{ pending_requests|length }}</span>
         {% endif %}
       </div>
 
-      {% if employee_requests %}
-        <div class="d-flex flex-column gap-2">
-          {% for req in employee_requests %}
-            <div class="p-3 rounded-3 border" style="background: var(--bg-surface-hover); border-color: var(--border-color) !important;">
-              <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
-                <div class="min-w-0 flex-grow-1">
-                  <div class="fw-bold small" style="color: var(--text-heading);">{{ req.membership.user.username }}</div>
-                  <div class="small" style="color: var(--text-muted);">{{ req.get_request_type_display }}</div>
-                  <div class="small mt-1">{{ req.description|truncatewords:15 }}</div>
-                </div>
-
-                {% if req.status == "pending" %}
-                  <div class="d-flex gap-1 flex-shrink-0">
-                    <form method="post" action="{% url 'review_employee_request' req.pk 'approve' %}">
-                      {% csrf_token %}
-                      <button type="submit" class="btn-cf-outline btn-cf-sm text-success" title="Approve">
-                        <i class="bi bi-check2"></i>
-                      </button>
-                    </form>
-                    <form method="post" action="{% url 'review_employee_request' req.pk 'reject' %}">
-                      {% csrf_token %}
-                      <button type="submit" class="btn-cf-outline btn-cf-sm text-danger" title="Reject">
-                        <i class="bi bi-x-lg"></i>
-                      </button>
-                    </form>
-                  </div>
-                {% elif req.status == "approved" %}
-                  <span class="cf-pill paid">Approved</span>
-                {% else %}
-                  <span class="cf-pill out-of-stock">Rejected</span>
-                {% endif %}
-              </div>
+      {% for req in pending_requests %}
+        <div class="p-3 rounded-3 border mb-2" style="background: var(--bg-surface-hover); border-color: var(--border-color) !important;">
+          <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+            <div class="min-w-0 flex-grow-1">
+              <div class="fw-bold small" style="color: var(--text-heading);">{{ req.membership.user.username }}</div>
+              <div class="small" style="color: var(--text-muted);">{{ req.get_request_type_display }}</div>
+              <div class="small mt-1">{{ req.description|truncatewords:15 }}</div>
             </div>
-          {% endfor %}
+            <div class="d-flex gap-1 flex-shrink-0">
+              <form method="post" action="{% url 'review_request' 'request' req.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="decision" value="approved">
+                <button type="submit" class="btn-cf-outline btn-cf-sm text-success" title="Approve">
+                  <i class="bi bi-check2"></i>
+                </button>
+              </form>
+              <form method="post" action="{% url 'review_request' 'request' req.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="decision" value="rejected">
+                <button type="submit" class="btn-cf-outline btn-cf-sm text-danger" title="Reject">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </form>
+            </div>
+          </div>
         </div>
-      {% else %}
+      {% empty %}
         <div class="text-center py-5 flex-grow-1 d-flex flex-column align-items-center justify-content-center">
           <i class="bi bi-chat-square-text mb-2" style="font-size: 2.2rem; color: var(--text-muted); opacity: 0.45;"></i>
-          <p class="small mb-0" style="color: var(--text-muted);">No requests yet.</p>
+          <p class="small mb-0" style="color: var(--text-muted);">No pending requests.</p>
         </div>
+      {% endfor %}
+
+      {% if recent_requests %}
+        <h3 class="cf-group-heading mt-4">Recently reviewed</h3>
+        {% for req in recent_requests %}
+          <div class="cf-settings-item">
+            <div class="min-w-0 flex-grow-1">
+              <p class="cf-settings-item__title">{{ req.membership.user.username }} · {{ req.get_request_type_display }}</p>
+              <p class="cf-settings-item__meta">{{ req.reviewed_at|date:"d M Y" }}</p>
+            </div>
+            {% if req.status == "approved" %}
+              <span class="cf-pill paid">Approved</span>
+            {% else %}
+              <span class="cf-pill out-of-stock">Rejected</span>
+            {% endif %}
+          </div>
+        {% endfor %}
       {% endif %}
     </div>
   </div>

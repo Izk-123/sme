@@ -1,0 +1,122 @@
+{% extends "base/base.html" %}
+{% block title %}My work — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">My work</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Your tasks, expense claims, requests, and attendance at {{ request.organization.name }}.
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'expense_request_new' %}" class="btn-cf-primary btn-cf-sm">
+      <i class="bi bi-receipt"></i><span>New claim</span>
+    </a>
+    <a href="{% url 'employee_request_new' %}" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-envelope"></i><span>New request</span>
+    </a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-7">
+    <div class="cf-card p-3 p-md-4">
+      <h2 class="cf-group-heading">Open tasks ({{ open_tasks|length }})</h2>
+      {% for task in open_tasks %}
+        <div class="cf-settings-item">
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">{{ task.title }}</p>
+            {% if task.description %}<p class="cf-settings-item__meta">{{ task.description }}</p>{% endif %}
+            <p class="cf-settings-item__meta">
+              {% if task.due_date %}Due {{ task.due_date|date:"d M Y" }}{% else %}No due date{% endif %}
+            </p>
+          </div>
+          <form method="post" action="{% url 'task_toggle' task.pk %}" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="done" value="1">
+            <button type="submit" class="btn-cf-primary btn-cf-sm">
+              <i class="bi bi-check2"></i><span>Done</span>
+            </button>
+          </form>
+        </div>
+      {% empty %}
+        <div class="cf-settings-empty">
+          <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-check2-circle"></i></span>
+          <p class="cf-settings-empty__title">No open tasks</p>
+          <p class="cf-settings-empty__hint">Nothing on your plate.</p>
+        </div>
+      {% endfor %}
+
+      {% if done_tasks %}
+        <h3 class="cf-group-heading mt-4">Recently done</h3>
+        {% for task in done_tasks %}
+          <div class="cf-settings-item">
+            <div class="min-w-0 flex-grow-1">
+              <p class="cf-settings-item__title" style="text-decoration: line-through;">{{ task.title }}</p>
+              {% if task.completed_at %}
+                <p class="cf-settings-item__meta">Completed {{ task.completed_at|date:"d M Y" }}</p>
+              {% endif %}
+            </div>
+            <form method="post" action="{% url 'task_toggle' task.pk %}" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="done" value="0">
+              <button type="submit" class="btn-cf-outline btn-cf-sm">
+                <i class="bi bi-arrow-counterclockwise"></i><span>Reopen</span>
+              </button>
+            </form>
+          </div>
+        {% endfor %}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-5">
+    <div class="cf-card p-3 p-md-4 mb-3">
+      <h2 class="cf-group-heading">Recent claims</h2>
+      {% for r in expense_requests %}
+        <div class="cf-settings-item">
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">{{ r.amount|floatformat:2 }} · {{ r.category }}</p>
+            <p class="cf-settings-item__meta">{{ r.created_at|date:"d M Y" }}</p>
+          </div>
+          {% if r.status == "pending" %}<span class="cf-pill neutral">Pending</span>
+          {% elif r.status == "approved" %}<span class="cf-pill paid">Approved</span>
+          {% else %}<span class="cf-pill out-of-stock">Rejected</span>{% endif %}
+        </div>
+      {% empty %}
+        <p class="small mb-0" style="color: var(--text-muted);">No claims yet.</p>
+      {% endfor %}
+    </div>
+
+    <div class="cf-card p-3 p-md-4 mb-3">
+      <h2 class="cf-group-heading">Recent requests</h2>
+      {% for r in employee_requests %}
+        <div class="cf-settings-item">
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">{{ r.get_request_type_display }}</p>
+            <p class="cf-settings-item__meta">{{ r.created_at|date:"d M Y" }}</p>
+          </div>
+          {% if r.status == "pending" %}<span class="cf-pill neutral">Pending</span>
+          {% elif r.status == "approved" %}<span class="cf-pill paid">Approved</span>
+          {% else %}<span class="cf-pill out-of-stock">Rejected</span>{% endif %}
+        </div>
+      {% empty %}
+        <p class="small mb-0" style="color: var(--text-muted);">No requests yet.</p>
+      {% endfor %}
+    </div>
+
+    <div class="cf-card p-3 p-md-4">
+      <h2 class="cf-group-heading">This month</h2>
+      {% for status, count in attendance_summary.items %}
+        <p class="small mb-1"><strong>{{ status|capfirst }}:</strong> {{ count }}</p>
+      {% empty %}
+        <p class="small mb-0" style="color: var(--text-muted);">No attendance recorded this month.</p>
+      {% endfor %}
+      <a href="{% url 'my_attendance' %}" class="btn-cf-outline btn-cf-sm mt-2">
+        <i class="bi bi-calendar"></i><span>View attendance</span>
+      </a>
+    </div>
+  </div>
+</div>
+{% endblock %}

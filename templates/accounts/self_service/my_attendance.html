@@ -1,0 +1,68 @@
+{% extends "base/base.html" %}
+{% block title %}My attendance — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">My attendance</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      {{ month|date:"F Y" }} · {{ days_in_month }} days in the month
+    </p>
+  </div>
+  <form method="get" class="d-flex gap-2">
+    <input type="month" name="month" value="{{ month|date:'Y-m' }}" class="form-control form-control-sm">
+    <button type="submit" class="btn-cf-outline btn-cf-sm">
+      <i class="bi bi-calendar"></i><span>Go</span>
+    </button>
+  </form>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-9">
+    <div class="cf-card p-3 p-md-4">
+      <div class="table-responsive">
+        <table class="cf-table align-middle">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Status</th>
+              <th>In</th>
+              <th>Out</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in records %}
+              <tr>
+                <td data-label="Date" class="tabular-nums">{{ r.date|date:"d M Y" }}</td>
+                <td data-label="Status">
+                  {% if r.status == "present" %}<span class="cf-pill paid">Present</span>
+                  {% elif r.status == "absent" %}<span class="cf-pill out-of-stock">Absent</span>
+                  {% elif r.status == "late" %}<span class="cf-pill warning">Late</span>
+                  {% elif r.status == "leave" %}<span class="cf-pill neutral">On Leave</span>
+                  {% else %}{{ r.get_status_display }}{% endif %}
+                </td>
+                <td data-label="In" class="tabular-nums">{{ r.check_in|time:"H:i"|default:"—" }}</td>
+                <td data-label="Out" class="tabular-nums">{{ r.check_out|time:"H:i"|default:"—" }}</td>
+                <td data-label="Notes">{{ r.notes|default:"—" }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="5" class="text-center small py-3" style="color: var(--text-muted);">No records for this month.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-3">
+    <div class="cf-card p-3 p-md-4">
+      <h2 class="cf-group-heading">Summary</h2>
+      {% for status, count in summary.items %}
+        <p class="small mb-1"><strong>{{ status|capfirst }}:</strong> {{ count }}</p>
+      {% empty %}
+        <p class="small mb-0" style="color: var(--text-muted);">No data.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

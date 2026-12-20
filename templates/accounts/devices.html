@@ -1,0 +1,83 @@
+{% extends "base/base.html" %}
+{% block title %}Devices — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">Devices signed in</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Everywhere your account is currently signed in. Sign out a device you don't recognise.
+    </p>
+  </div>
+  <a href="{% url 'settings' %}#security" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i>
+    <span>Back to Settings</span>
+  </a>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-9">
+    <div class="cf-card p-3 p-md-4">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <h2 class="h6 fw-bold mb-0" style="color: var(--text-heading);">Active sessions</h2>
+        <form method="post" action="{% url 'devices_sign_out_others' %}" class="d-inline">
+          {% csrf_token %}
+          <button type="submit" class="btn-cf-outline btn-cf-sm">
+            <i class="bi bi-box-arrow-right"></i>
+            <span>Sign out all other devices</span>
+          </button>
+        </form>
+      </div>
+
+      {% for device in devices %}
+        <div class="cf-settings-item">
+          <span class="cf-kpi-icon deep" style="width: 38px; height: 38px; font-size: 1rem;">
+            <i class="bi bi-{% if device.is_current %}laptop{% else %}phone{% endif %}"></i>
+          </span>
+          <div class="min-w-0 flex-grow-1">
+            <p class="cf-settings-item__title">
+              {{ device.label|default:"Unknown device" }}
+              {% if device.is_current %}<span class="cf-pill paid ms-1">This device</span>{% endif %}
+            </p>
+            <p class="cf-settings-item__meta">
+              {% if device.ip_address %}IP {{ device.ip_address }} · {% endif %}
+              {% if device.last_seen %}Last seen {{ device.last_seen|date:"d M Y H:i" }}{% endif %}
+            </p>
+          </div>
+          {% if not device.is_current %}
+            <form method="post" action="{% url 'device_sign_out' device.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn-cf-outline btn-cf-sm">
+                <i class="bi bi-x-lg"></i>
+                <span>Sign out</span>
+              </button>
+            </form>
+          {% endif %}
+        </div>
+      {% empty %}
+        <div class="cf-settings-empty">
+          <span class="cf-kpi-icon teal mx-auto" style="width: 48px; height: 48px;"><i class="bi bi-shield-check"></i></span>
+          <p class="cf-settings-empty__title">No other devices</p>
+          <p class="cf-settings-empty__hint">You're only signed in here.</p>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-3">
+    <div class="cf-card p-3 p-md-4">
+      <h3 class="cf-group-heading">Sign out</h3>
+      <p class="small mb-3" style="color: var(--text-muted);">
+        Ends this session on this device.
+      </p>
+      <form method="post" action="{% url 'logout' %}" class="d-grid">
+        {% csrf_token %}
+        <button type="submit" class="btn-cf-outline justify-content-center">
+          <i class="bi bi-box-arrow-right"></i>
+          <span>Sign out</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

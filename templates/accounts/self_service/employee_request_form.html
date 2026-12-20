@@ -1,0 +1,54 @@
+{% extends "base/base.html" %}
+{% block title %}New request — ChumaFlow{% endblock %}
+
+{% block content %}
+<div class="cf-app-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h1 class="h4 fw-bold mb-0">New request</h1>
+    <p class="small mb-0 mt-1" style="color: var(--text-muted);">
+      Leave, equipment, or anything else you need approved.
+    </p>
+  </div>
+  <a href="{% url 'self_service' %}" class="btn-cf-outline">
+    <i class="bi bi-arrow-left"></i><span>Back</span>
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-12 col-md-9 col-lg-7">
+    <div class="cf-card p-3 p-md-4">
+      <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger small rounded-3">{{ form.non_field_errors|striptags }}</div>
+        {% endif %}
+
+        {% for field in form %}
+          <div class="mb-3">
+            <label for="{{ field.id_for_label }}" class="form-label small fw-bold">
+              {{ field.label }}{% if field.field.required %}<span class="text-danger">*</span>{% endif %}
+            </label>
+            {{ field }}
+            {% if field.errors %}
+              <div class="invalid-feedback d-block small">
+                <i class="bi bi-exclamation-circle me-1"></i>{{ field.errors|striptags }}
+              </div>
+            {% endif %}
+            {% if field.help_text %}
+              <div class="form-text small" style="color: var(--text-muted);">{{ field.help_text }}</div>
+            {% endif %}
+          </div>
+        {% endfor %}
+
+        <div class="d-flex flex-column flex-sm-row gap-2 mt-4">
+          <button type="submit" class="btn-cf-primary flex-grow-1 justify-content-center">
+            <i class="bi bi-send"></i><span>Send request</span>
+          </button>
+          <a href="{% url 'self_service' %}" class="btn-cf-outline justify-content-center">Cancel</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -19,9 +19,7 @@
         <div class="alert alert-danger d-flex align-items-start gap-2 mb-0 rounded-3 small" role="alert">
           <i class="bi bi-exclamation-circle-fill mt-1 flex-shrink-0"></i>
           <div>
-            {% for error in form.non_field_errors %}
-              <div>{{ error }}</div>
-            {% endfor %}
+            {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
           </div>
         </div>
       {% else %}
@@ -49,13 +47,13 @@
   <div class="col-12">
     <div class="d-flex align-items-center gap-3 small" style="color: var(--text-muted);">
       <hr class="flex-grow-1 my-0" style="border-color: var(--border-subtle);">
-      <span>or sign in with username</span>
+      <span>or sign in with your identifier</span>
       <hr class="flex-grow-1 my-0" style="border-color: var(--border-subtle);">
     </div>
   </div>
 
   <div class="col-12">
-    <label for="{{ form.username.id_for_label }}" class="form-label">Username</label>
+    <label for="{{ form.username.id_for_label }}" class="form-label">Phone, email or username</label>
     <div class="input-group cf-at-group has-validation">
       <span class="cf-at-prefix">@</span>
       {{ form.username }}
@@ -64,7 +62,7 @@
           <i class="bi bi-exclamation-circle me-1"></i>{{ form.username.errors.0 }}
         </div>
       {% else %}
-        <div class="invalid-feedback">Please enter your username.</div>
+        <div class="invalid-feedback">Please enter your phone, email or username.</div>
       {% endif %}
     </div>
   </div>
@@ -98,6 +96,12 @@
       <i class="bi bi-box-arrow-in-right"></i>
       <span>Sign in</span>
     </button>
+  </div>
+
+  <div class="col-12 pt-1 text-center">
+    <a href="{% url 'otp_request' %}" class="small fw-semibold" style="color: var(--cf-flow-teal); text-decoration: none;">
+      <i class="bi bi-whatsapp me-1"></i>Sign in with a WhatsApp code
+    </a>
   </div>
 
   <div class="col-12 pt-1">

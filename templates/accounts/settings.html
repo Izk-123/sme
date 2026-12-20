@@ -664,6 +664,15 @@
                     {% endif %}
                   </div>
                 </div>
+                {% if not phone.is_verified %}
+                  <form method="post" action="{% url 'resend_verification_email' %}?force=whatsapp" class="d-inline">
+                    {% csrf_token %}
+                    <button type="submit" class="btn-cf-outline btn-cf-sm" title="Send a WhatsApp confirmation link">
+                      <i class="bi bi-whatsapp"></i>
+                      <span>Confirm by WhatsApp</span>
+                    </button>
+                  </form>
+                {% endif %}
               </div>
             {% endfor %}
           {% else %}
@@ -836,13 +845,13 @@
                 {% if user.email %}
                   <p class="cf-security-row__desc">
                     {{ user.email }}
-                    {% if profile.email_address_verified %}
+                    {% if user.email_address_verified %}
                       <span class="cf-pill paid ms-1">Verified</span>
                     {% else %}
                       <span class="cf-pill warning ms-1">Not verified</span>
                     {% endif %}
                   </p>
-                  {% if not profile.email_address_verified %}
+                  {% if not user.email_address_verified %}
                     <p class="cf-security-row__desc small mt-1">
                       Verifying this address lets you sign in with Google. We'll send a link by email.
                     </p>
@@ -851,7 +860,7 @@
                   <p class="cf-security-row__desc">No email yet—add one on the Profile tab.</p>
                 {% endif %}
               </div>
-              {% if user.email and not profile.email_address_verified %}
+              {% if user.email and not user.email_address_verified %}
                 <form method="post" action="{% url 'resend_verification_email' %}?force=email">
                   {% csrf_token %}
                   <button type="submit" class="btn-cf-outline btn-cf-sm">
@@ -860,6 +869,31 @@
                   </button>
                 </form>
               {% endif %}
+            </div>
+          </div>
+
+          <h3 class="cf-group-heading">Devices &amp; privacy</h3>
+          <div class="cf-group">
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Devices</p>
+                <p class="cf-security-row__desc">Everywhere your account is signed in.</p>
+              </div>
+              <a href="{% url 'devices' %}" class="btn-cf-outline btn-cf-sm">
+                <i class="bi bi-laptop"></i>
+                <span>Manage devices</span>
+              </a>
+            </div>
+
+            <div class="cf-security-row">
+              <div>
+                <p class="cf-security-row__title">Privacy &amp; data</p>
+                <p class="cf-security-row__desc">Download your data or schedule deletion.</p>
+              </div>
+              <a href="{% url 'privacy' %}" class="btn-cf-outline btn-cf-sm">
+                <i class="bi bi-shield-exclamation"></i>
+                <span>Privacy settings</span>
+              </a>
             </div>
           </div>
         </div>
@@ -880,7 +914,7 @@
             {% csrf_token %}
             <input type="hidden" name="form_name" value="notifications">
 
-            <h3 class="cf-group-heading">Sales & inventory</h3>
+            <h3 class="cf-group-heading">Sales &amp; inventory</h3>
             <div class="cf-group">
               <div class="cf-toggle-row">
                 <div>
@@ -998,7 +1032,7 @@
               {% endfor %}
             </div>
 
-            <h3 class="cf-group-heading">Language & region</h3>
+            <h3 class="cf-group-heading">Language &amp; region</h3>
             <div class="cf-group">
               <div class="row g-3">
                 <div class="col-12 col-md-6">
