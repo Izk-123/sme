@@ -21,7 +21,11 @@ def copy_proof(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("accounts", "REPLACE_WITH_YOUR_LATEST_ACCOUNTS_MIGRATION")]
+    # 0016_alter_invitation_options_and_more is the actual tip of the
+    # accounts graph at this point. The previous draft of this file had
+    # a literal "REPLACE_WITH_YOUR_LATEST_ACCOUNTS_MIGRATION" placeholder,
+    # which made `migrate` abort with NodeNotFoundError.
+    dependencies = [("accounts", "0016_alter_invitation_options_and_more")]
 
     operations = [
         migrations.AddField(
